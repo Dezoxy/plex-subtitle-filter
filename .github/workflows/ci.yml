@@ -105,12 +105,8 @@ jobs:
           persist-credentials: false
       - name: Cache the supported Plex image by digest
         run: |
-          digest=$(cut -f2 runtime/compat.tsv)
-          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo '::error::Expected one Plex image digest in runtime/compat.tsv'
-            exit 1
-          fi
-          docker pull --platform linux/amd64 "lscr.io/linuxserver/plex@$digest"
+          image=$(python3 scripts/plex_image.py runtime/plex-image.txt)
+          docker pull --platform linux/amd64 "$image"
       - name: Build the bundle and run C fixtures
         run: ./scripts/build.sh
       - name: Exercise the launcher on the pinned Plex image

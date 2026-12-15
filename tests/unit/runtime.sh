@@ -23,11 +23,7 @@ else
 fi
 pin=${pin%% *}
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
-compat="$root/runtime/compat.tsv"
-if ! cmp -s "$compat" "$bundle/compat.tsv"; then
-    printf '%s\n' 'Runtime bundle compatibility table differs from the repository' >&2
-    exit 1
-fi
+image=$(python3 "$root/scripts/plex_image.py" "$root/runtime/plex-image.txt" "$bundle/compat.tsv")
 
 run() {
     docker_local run --rm --pull never --network none --platform linux/amd64 \
@@ -106,15 +102,6 @@ exercise_image() {
     '
 }
 
-tab=$(printf '\t')
-tested=0
-while IFS="$tab" read -r _version digest _checksums; do
-    exercise_image "lscr.io/linuxserver/plex@$digest" </dev/null
-    tested=$((tested + 1))
-done < "$compat"
-if [ "$tested" -eq 0 ]; then
-    printf '%s\n' 'No pinned images in the repository compatibility table' >&2
-    exit 1
-fi
+exercise_image "$image"
 
 printf '%s\n' 'Runtime check, refusal, idempotent install and interrupted install recovery scenarios passed'

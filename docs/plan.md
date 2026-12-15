@@ -2,7 +2,7 @@
 
 ## Current scope
 
-The patch targets one pinned Linux x86-64 build of Plex 1.43.6. Work in
+The patch targets one pinned Linux x86-64 build of Plex. Work in
 this repository ends at a tested bundle and its documented interface.
 The deployment project selects hosts, supplies paths and owns rollout.
 

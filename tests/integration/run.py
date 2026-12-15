@@ -25,8 +25,8 @@ from urllib.parse import urlencode
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from check_inventory import InventoryError, check_inventory
+from plex_image import parse_compat_row, read_candidate, read_candidate_row
 
-IMAGE = "lscr.io/linuxserver/plex"
 PLEX = "/usr/lib/plexmediaserver"
 SCANNER = f"{PLEX}/Plex Media Scanner"
 SUPPORT = "/config/Library/Application Support/Plex Media Server"
@@ -43,7 +43,6 @@ PLEX_HOSTS = (
     "clients.plex.tv",
 )
 HEX = r"[a-f0-9]{64}"
-VERSION = r"[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+-[a-f0-9]+"
 CUE = "1\n00:00:00,250 --> 00:00:01,750\nSynthetic canary subtitle\n"
 STOCK_QEMU = f"""set -eu
 mv '{SCANNER}' '{SCANNER}.stock'
@@ -80,31 +79,13 @@ def passed(message):
     print(f"PASS {message}", flush=True)
 
 
-@dataclass(frozen=True)
-class Pin:
-    version: str
-    digest: str
-    server_hash: str
-    scanner_hash: str
-    avformat_hash: str
-
-    @property
-    def image(self):
-        return f"{IMAGE}@{self.digest}"
-
-
 def read_compat(path):
     rows = []
     for number, line in enumerate(path.read_text().splitlines(), 1):
-        fields = line.split("\t")
-        require(
-            len(fields) == 5
-            and re.fullmatch(VERSION, fields[0])
-            and re.fullmatch(f"sha256:{HEX}", fields[1])
-            and all(re.fullmatch(HEX, field) for field in fields[2:]),
-            f"invalid compatibility row {number}",
-        )
-        rows.append(Pin(*fields))
+        try:
+            rows.append(parse_compat_row(line))
+        except ValueError as exc:
+            raise LabError(f"invalid compatibility row {number}") from exc
     require(rows, "no compatibility rows")
     require(
         len({row.version for row in rows}) == len(rows),
@@ -115,6 +96,14 @@ def read_compat(path):
         "duplicate image digests in compatibility table",
     )
     return rows
+
+
+def read_current_compat(path):
+    try:
+        candidate = read_candidate(ROOT / "runtime" / "plex-image.txt")
+        return [read_candidate_row(path, candidate)]
+    except ValueError as exc:
+        raise LabError(str(exc)) from exc
 
 
 def digest(path):
@@ -814,14 +803,9 @@ def exercise(args):
             "supplied bundle pin differs from SHA256SUMS",
         )
         compat = bundle / "compat.tsv"
-        if args.bundle is None:
-            repo_compat = ROOT / "runtime" / "compat.tsv"
-            require(
-                compat.read_bytes() == repo_compat.read_bytes(),
-                "default bundle compatibility table differs from the repository",
-            )
-            compat = repo_compat
-        pins = read_compat(compat)
+        pins = (
+            read_current_compat(compat) if args.bundle is None else read_compat(compat)
+        )
         for pin in pins:
             docker.verify_image(pin)
         media = generate_fixtures(scratch)

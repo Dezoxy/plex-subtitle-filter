@@ -15,6 +15,7 @@ Maintainers should compare the [filter](../../src/filter.c),
 | [0003](decisions/0003-pin-the-bundle.md) | Accepted | Why deployment and version selection are separate |
 | [0004](decisions/0004-qualify-scanner-changes.md) | Accepted | How to compare stock and filtered scans |
 | [0005](decisions/0005-qualify-release-bundles.md) | Accepted | How to publish the tested bundle |
+| [0006](decisions/0006-qualify-image-candidates.md) | Accepted | How to qualify a proposed image |
 
 ## View register
 

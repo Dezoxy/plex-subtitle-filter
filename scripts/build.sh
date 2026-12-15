@@ -21,13 +21,9 @@ if [ "$#" -ne 0 ]; then
 fi
 
 builder=plex-subtitle-filter-builder:local
-repository=lscr.io/linuxserver/plex
-version=$(cut -f1 runtime/compat.tsv)
-digest=$(cut -f2 runtime/compat.tsv)
-if [ "${#digest}" -ne 71 ] || ! printf '%s\n' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
-    printf '%s\n' 'Expected one Plex image digest in runtime/compat.tsv' >&2
-    exit 1
-fi
+candidate=runtime/plex-image.txt
+image=$(python3 scripts/plex_image.py "$candidate")
+digest=${image##*@}
 
 mkdir -p build
 staging=$(mktemp -d "$root/build/staging.XXXXXX")
@@ -40,24 +36,21 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 docker_local run --rm --pull never --network none --platform linux/amd64 \
-    --entrypoint /bin/sh -i "$repository@$digest" -se -- "$digest" "$version" \
+    --entrypoint /bin/sh -i "$image" -se -- "$digest" \
     > "$staging/compat.tsv" <<'PROBE'
 cd /usr/lib/plexmediaserver
 package=$(dpkg-query -W -f='${db:Status-Status} ${Version}' plexmediaserver)
-if [ "$package" != "installed $2" ]; then
-    printf 'Unexpected Plex package: %s\n' "$package" >&2
-    exit 1
-fi
+case "$package" in
+    'installed '*) ;;
+    *) printf 'Unexpected Plex package: %s\n' "$package" >&2; exit 1 ;;
+esac
 test ! -e 'Plex Media Scanner.original'
 server=$(sha256sum 'Plex Media Server')
 scanner=$(sha256sum 'Plex Media Scanner')
 format=$(sha256sum lib/libavformat.so.60)
 printf '%s\t%s\t%s\t%s\t%s\n' "${package#installed }" "$1" "${server%% *}" "${scanner%% *}" "${format%% *}"
 PROBE
-if ! cmp -s runtime/compat.tsv "$staging/compat.tsv"; then
-    printf '%s\n' 'The cached Plex image does not match runtime/compat.tsv' >&2
-    exit 1
-fi
+python3 scripts/plex_image.py "$candidate" "$staging/compat.tsv" >/dev/null
 install -m 755 runtime/start runtime/scanner "$staging"
 docker_local build --builder "$context" --platform linux/amd64 --file scripts/builder.Dockerfile --tag "$builder" .
 uid=$(id -u)

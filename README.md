@@ -32,14 +32,13 @@ on Ubuntu 26.04 using FFmpeg development headers from Ubuntu 24.04.
 Plex loads its own libavformat 60 at runtime. Keep the header version
 aligned with that library when upgrading the compiler or base image.
 
-Cache the [pinned Plex 1.43.6 image](runtime/compat.tsv) before building.
+Cache the [candidate Plex image](runtime/plex-image.txt) before building.
 Only this image is qualified by the current test suite.
 This repository contains no Plex binaries or media.
 
 ```sh
-cut -f2 runtime/compat.tsv | while read -r digest; do
-  docker pull --platform linux/amd64 "lscr.io/linuxserver/plex@$digest"
-done
+image=$(python3 scripts/plex_image.py runtime/plex-image.txt)
+docker pull --platform linux/amd64 "$image"
 ./scripts/build.sh
 ./tests/unit/runtime.sh "$PWD/build/bundle"
 python3 -m unittest discover -s tests/integration
@@ -71,7 +70,7 @@ Only allow trusted writers to change the bundle and its parent directory.
 
 | Setting | Required value |
 | --- | --- |
-| Image | `lscr.io/linuxserver/plex@` followed by a digest from [compat.tsv](runtime/compat.tsv) |
+| Image | Repository and digest from the [verified release report](docs/releases.md) |
 | Platform | `linux/amd64`, writable container layer |
 | Mount | `build/bundle` at `/opt/plex-subtitle-filter`, read-only |
 | Entrypoint | `/opt/plex-subtitle-filter/start` with no arguments |
@@ -140,8 +139,9 @@ the filter or qualifying a new Plex build.
 
 [CodeQL](.github/workflows/codeql.yml) covers C, Python and GitHub Actions.
 [Renovate](.github/renovate.json5) proposes dependency updates through
-pull requests. Keep Plex compatibility changes manual and verify the
-scanner inventory before accepting a new image.
+pull requests, including stable Plex releases and digest updates.
+The builder probes the candidate image to generate `compat.tsv`. The
+required native test checks the actual scanner inventory before merge.
 
 ## Release verification
 

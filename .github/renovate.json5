@@ -7,9 +7,15 @@
   schedule: ['* 0-5 * * 1'],
   minimumReleaseAge: '7 days',
   automerge: false,
-  // Plex digests enter runtime/compat.tsv after manual qualification.
-  ignoreDeps: ['lscr.io/linuxserver/plex'],
   packageRules: [
+    {
+      description: 'Propose stable short-tag Plex candidates for native qualification.',
+      matchDatasources: ['docker'],
+      matchPackageNames: ['lscr.io/linuxserver/plex'],
+      // This registry does not expose release timestamps to Renovate.
+      minimumReleaseAgeBehaviour: 'timestamp-optional',
+      versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$',
+    },
     {
       description: 'Refresh the Ubuntu 24.04 digest for the libavformat 60 headers.',
       matchDatasources: ['docker'],
@@ -32,6 +38,15 @@
     },
   ],
   customManagers: [
+    {
+      description: 'The exact Plex candidate that CI qualifies.',
+      customType: 'regex',
+      managerFilePatterns: ['/^runtime/plex-image\\.txt$/'],
+      matchStrings: [
+        '^(?<depName>lscr\\.io/linuxserver/plex):(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)@(?<currentDigest>sha256:[a-f0-9]{64})\\n$',
+      ],
+      datasourceTemplate: 'docker',
+    },
     {
       description: 'Documentation images in the Makefile and shell defaults.',
       customType: 'regex',
