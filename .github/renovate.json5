@@ -11,6 +11,12 @@
   ignoreDeps: ['lscr.io/linuxserver/plex'],
   packageRules: [
     {
+      description: 'Refresh the Ubuntu 24.04 digest. The builder requires libavformat 60.',
+      matchDatasources: ['docker'],
+      matchPackageNames: ['ubuntu'],
+      allowedVersions: '/^24\\.04$/',
+    },
+    {
       matchPackageNames: ['structurizr/structurizr'],
       prBodyNotes: [
         'Check the matching `-playwright` tag and update the cache instructions in `docs/architecture/README.md` before merging.',
@@ -34,6 +40,7 @@
       matchStrings: [
         'STRUCTURIZR_IMAGE:[ \\t]+(?<depName>structurizr/structurizr):(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[a-f0-9]{64})',
         'ACTIONLINT_IMAGE:[ \\t]+(?<depName>rhysd/actionlint):(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[a-f0-9]{64})',
+        'SHELLCHECK_IMAGE:[ \\t]+(?<depName>koalaman/shellcheck):(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[a-f0-9]{64})',
         'GITLEAKS_IMAGE:[ \\t]+(?<depName>ghcr\\.io/gitleaks/gitleaks):(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[a-f0-9]{64})',
       ],
       datasourceTemplate: 'docker',
