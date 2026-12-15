@@ -54,16 +54,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg
-      - name: Cache the supported Plex images by digest
+      - name: Cache the supported Plex image by digest
         run: |
-          while IFS=$'\t' read -r _version digest _checksums; do
-            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              echo '::error::Invalid Plex image digest in runtime/compat.tsv'
-              exit 1
-            fi
-            docker --context default pull --platform linux/amd64 "lscr.io/linuxserver/plex@$digest"
-          done < runtime/compat.tsv
-      - name: Run stock, filtered and mapped validation on every pin
+          digest=$(cut -f2 runtime/compat.tsv)
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo '::error::Expected one Plex image digest in runtime/compat.tsv'
+            exit 1
+          fi
+          docker --context default pull --platform linux/amd64 "lscr.io/linuxserver/plex@$digest"
+      - name: Run stock, filtered and mapped validation on the pinned image
         run: scripts/regression.sh full 2>&1 | tee "$RUNNER_TEMP/psf-regression.log"
       - name: Package the verified bundle
         env:

@@ -15,6 +15,10 @@ class CompatTest(unittest.TestCase):
             path.write_text("\n".join(rows) + "\n")
             return read_compat(path)
 
+    def test_single_active_pin_is_loaded(self):
+        (pin,) = self.read_rows([self.row("1.43.6.12345-abcdef001")])
+        self.assertEqual(pin.version, "1.43.6.12345-abcdef001")
+
     def test_pins_are_loaded_without_header(self):
         rows = [self.row(), self.row("1.9.9.1234-fffffffff", "f")]
         pins = self.read_rows(rows)

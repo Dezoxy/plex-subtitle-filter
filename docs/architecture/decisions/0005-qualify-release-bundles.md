@@ -14,8 +14,8 @@ identify a file that never ran through the scanner tests.
 
 ## Decision
 
-Build once on Linux x86-64, qualify that bundle against the supported
-Plex images and package the tested files. Keep the compatibility results
+Build once on Linux x86-64, qualify that bundle against the pinned
+Plex image and package the tested files. Keep the compatibility results
 with the release. Bind the release archive to the source revision with
 GitHub artifact provenance. Reserve publication for a version tag.
 Pull requests can exercise qualification without release credentials.

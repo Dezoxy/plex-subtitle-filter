@@ -22,26 +22,12 @@ fi
 
 builder=plex-subtitle-filter-builder:local
 repository=lscr.io/linuxserver/plex
-older_digest=sha256:e9a7eb6f771e25099d09a6f8fbdbcc6fe0a1366287236685f3256c2e9304d73f
-newer_digest=sha256:cccb24c602dffb1b157d6170827bfde7947823e9dffcb4e3a13736edc373c8a8
-newer_image="$repository@$newer_digest"
-
-compatibility_row() {
-    docker_local run --rm --pull never --network none --platform linux/amd64 \
-        --entrypoint /bin/sh -i "$1" -se -- "$2" "$3" <<'PROBE'
-cd /usr/lib/plexmediaserver
-version=$(dpkg-query -W -f='${db:Status-Status} ${Version}' plexmediaserver)
-case "$version" in
-    "installed $2".*) version=${version#installed } ;;
-    *) printf 'Unexpected Plex package: %s\n' "$version" >&2; exit 1 ;;
-esac
-test ! -e 'Plex Media Scanner.original'
-server=$(sha256sum 'Plex Media Server')
-scanner=$(sha256sum 'Plex Media Scanner')
-format=$(sha256sum lib/libavformat.so.60)
-printf '%s\t%s\t%s\t%s\t%s\n' "$version" "$1" "${server%% *}" "${scanner%% *}" "${format%% *}"
-PROBE
-}
+version=$(cut -f1 runtime/compat.tsv)
+digest=$(cut -f2 runtime/compat.tsv)
+if [ "${#digest}" -ne 71 ] || ! printf '%s\n' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+    printf '%s\n' 'Expected one Plex image digest in runtime/compat.tsv' >&2
+    exit 1
+fi
 
 mkdir -p build
 staging=$(mktemp -d "$root/build/staging.XXXXXX")
@@ -53,10 +39,23 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-compatibility_row "$repository@$older_digest" "$older_digest" 1.43.5 > "$staging/compat.tsv"
-compatibility_row "$newer_image" "$newer_digest" 1.43.6 >> "$staging/compat.tsv"
+docker_local run --rm --pull never --network none --platform linux/amd64 \
+    --entrypoint /bin/sh -i "$repository@$digest" -se -- "$digest" "$version" \
+    > "$staging/compat.tsv" <<'PROBE'
+cd /usr/lib/plexmediaserver
+package=$(dpkg-query -W -f='${db:Status-Status} ${Version}' plexmediaserver)
+if [ "$package" != "installed $2" ]; then
+    printf 'Unexpected Plex package: %s\n' "$package" >&2
+    exit 1
+fi
+test ! -e 'Plex Media Scanner.original'
+server=$(sha256sum 'Plex Media Server')
+scanner=$(sha256sum 'Plex Media Scanner')
+format=$(sha256sum lib/libavformat.so.60)
+printf '%s\t%s\t%s\t%s\t%s\n' "${package#installed }" "$1" "${server%% *}" "${scanner%% *}" "${format%% *}"
+PROBE
 if ! cmp -s runtime/compat.tsv "$staging/compat.tsv"; then
-    printf '%s\n' 'The cached Plex images do not match runtime/compat.tsv' >&2
+    printf '%s\n' 'The cached Plex image does not match runtime/compat.tsv' >&2
     exit 1
 fi
 install -m 755 runtime/start runtime/scanner "$staging"

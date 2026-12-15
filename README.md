@@ -32,7 +32,8 @@ on Ubuntu 26.04 using FFmpeg development headers from Ubuntu 24.04.
 Plex loads its own libavformat 60 at runtime. Keep the header version
 aligned with that library when upgrading the compiler or base image.
 
-The two [pinned Plex images](runtime/compat.tsv) must be cached.
+Cache the [pinned Plex 1.43.6 image](runtime/compat.tsv) before building.
+Only this image is qualified by the current test suite.
 This repository contains no Plex binaries or media.
 
 ```sh

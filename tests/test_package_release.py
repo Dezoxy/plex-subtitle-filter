@@ -10,7 +10,7 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "package_release.py"
 RELEASE = "plex-subtitle-filter-linux-amd64.tar.gz"
-VERSION = "1.43.5.12345-abcdef001"
+VERSION = "1.43.6.12345-abcdef001"
 IMAGE = f"sha256:{'a' * 64}"
 COMMIT = "e" * 40
 
