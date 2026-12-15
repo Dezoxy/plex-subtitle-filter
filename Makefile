@@ -1,6 +1,6 @@
 # Local documentation and test commands.
 STRUCTURIZR_IMAGE ?= structurizr/structurizr:2026.10.26
-PANDOC_IMAGE      ?= pandoc/extra:3.11.0.0-debian
+PANDOC_IMAGE      ?= pandoc/extra:3.14.0.0-debian
 MERMAID_IMAGE     ?= minlag/mermaid-cli:12.0.1
 PORT              ?= 8080
 
