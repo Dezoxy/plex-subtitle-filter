@@ -1,8 +1,11 @@
 import tempfile
 import unittest
 from pathlib import Path
+from subprocess import CompletedProcess
+from unittest.mock import patch
+from urllib.parse import urlsplit
 
-from run import LabError, read_compat
+from run import Lab, LabError, read_compat
 
 
 class CompatTest(unittest.TestCase):
@@ -33,3 +36,107 @@ class CompatTest(unittest.TestCase):
         return "\t".join(
             (version, "sha256:" + digest * 64, "e" * 64, "c" * 64, "d" * 64)
         )
+
+
+EMPTY_SECTIONS = "<MediaContainer/>"
+ONE_SECTION = (
+    '<MediaContainer><Directory key="1" type="movie" title="Synthetic canary">'
+    '<Location path="/media"/></Directory></MediaContainer>'
+)
+
+
+class LibraryCreationTest(unittest.TestCase):
+    def setUp(self):
+        self.lab = Lab(None, Path("/tmp"), None, None)
+        self.requests = []
+        self.responses = []
+        self.readable = True
+        self.lab.exec = self.exec
+        sleep = patch("run.time.sleep")
+        sleep.start()
+        self.addCleanup(sleep.stop)
+
+    def exec(self, *args, **kwargs):
+        if args[0] != "curl":
+            self.assertEqual(args[-1], "/media")
+            return CompletedProcess(args, 0 if self.readable else 1)
+        method = args[args.index("--request") + 1]
+        url = urlsplit(args[-1])
+        self.assertEqual(
+            (url.hostname, url.port, url.path),
+            ("127.0.0.1", 32400, "/library/sections"),
+        )
+        self.requests.append(method)
+        expected, code, body = self.responses.pop(0)
+        self.assertEqual(method, expected)
+        return CompletedProcess(args, 28 if code == "000" else 0, f"{body}\n{code}")
+
+    def test_waits_for_catalogue_and_retries_400_after_confirmed_absence(self):
+        self.responses = [
+            ("GET", "503", ""),
+            ("GET", "200", EMPTY_SECTIONS),
+            ("POST", "400", ""),
+            ("GET", "503", ""),
+            ("GET", "200", EMPTY_SECTIONS),
+            ("POST", "201", ""),
+            ("GET", "200", ONE_SECTION),
+        ]
+        self.assertEqual(self.lab.import_media(), 1)
+        self.assertEqual(self.responses, [])
+
+    def test_400_with_existing_section_does_not_repeat_post(self):
+        self.responses = [
+            ("GET", "200", EMPTY_SECTIONS),
+            ("POST", "400", ""),
+            ("GET", "200", ONE_SECTION),
+        ]
+        self.assertEqual(self.lab.import_media(), 1)
+        self.assertEqual(self.requests.count("POST"), 1)
+
+    def test_ambiguous_request_is_polled_without_resending(self):
+        self.responses = [
+            ("GET", "200", EMPTY_SECTIONS),
+            ("POST", "000", ""),
+            ("GET", "200", EMPTY_SECTIONS),
+            ("GET", "200", ONE_SECTION),
+        ]
+        self.assertEqual(self.lab.import_media(), 1)
+        self.assertEqual(self.requests.count("POST"), 1)
+
+    def test_permanent_http_error_is_not_retried(self):
+        self.responses = [
+            ("GET", "200", EMPTY_SECTIONS),
+            ("POST", "403", ""),
+        ]
+        with self.assertRaisesRegex(
+            LabError, "POST /library/sections returned HTTP 403"
+        ):
+            self.lab.import_media()
+        self.assertEqual(self.responses, [])
+
+    def test_retry_expiry_reports_last_rejection(self):
+        self.responses = [
+            ("GET", "200", EMPTY_SECTIONS),
+            ("POST", "400", ""),
+        ]
+        with (
+            patch("run.time.monotonic", side_effect=[0, 0, 151]),
+            self.assertRaisesRegex(LabError, "timed out.*HTTP 400"),
+        ):
+            self.lab.import_media()
+
+    def test_unreadable_mount_fails_before_using_the_api(self):
+        self.readable = False
+        with self.assertRaisesRegex(LabError, "cannot read or traverse.*/media"):
+            self.lab.import_media()
+        self.assertEqual(self.requests, [])
+
+    def test_wrong_library_location_is_rejected(self):
+        self.responses = [
+            ("GET", "200", EMPTY_SECTIONS),
+            ("POST", "201", ""),
+            ("GET", "200", ONE_SECTION.replace("/media", "/outside")),
+        ]
+        with self.assertRaisesRegex(LabError, "unexpected library type or location"):
+            self.lab.import_media()
+        self.assertEqual(self.responses, [])

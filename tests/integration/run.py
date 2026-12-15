@@ -60,7 +60,15 @@ class LabError(RuntimeError):
 
 
 class PendingRequest(LabError):
-    """Plex loopback did not answer this polling attempt."""
+    """Plex loopback did not serve this request yet."""
+
+
+class HTTPResponseError(LabError):
+    """Plex returned an unexpected HTTP status."""
+
+    def __init__(self, method, path, status):
+        self.status = status
+        super().__init__(f"{method} {path.partition('?')[0]} returned HTTP {status}")
 
 
 def require(condition, message):
@@ -203,6 +211,7 @@ FIXTURES = (
 def generate_fixtures(scratch):
     media = scratch / "media"
     media.mkdir()
+    media.chmod(0o755)
     embedded = scratch / "embedded.srt"
     embedded.write_text(CUE)
     for fixture in FIXTURES:
@@ -256,9 +265,10 @@ def generate_fixtures(scratch):
             result.returncode == 0,
             f"ffmpeg could not generate the {fixture.extension} canary",
         )
-        output.with_suffix(".en.srt").write_text(
-            CUE.replace("canary subtitle", "canary sidecar")
-        )
+        output.chmod(0o644)
+        sidecar = output.with_suffix(".en.srt")
+        sidecar.write_text(CUE.replace("canary subtitle", "canary sidecar"))
+        sidecar.chmod(0o644)
         result = command(
             ["ffprobe", "-v", "error", "-show_streams", "-of", "json", output]
         )
@@ -422,10 +432,8 @@ class Lab:
             )
         if ready and code != "200":
             return ""
-        require(
-            result.returncode == 0 and code in ("200", "201"),
-            f"{method} {path.partition('?')[0]} returned HTTP {code or 'unavailable'}",
-        )
+        if code not in ("200", "201"):
+            raise HTTPResponseError(method, path, code or "unavailable")
         return body
 
     def identity(self):
@@ -438,25 +446,86 @@ class Lab:
         require(status == "running 0", f"Plex lab exited before identity ({status})")
         return None
 
-    def import_media(self):
-        self.http(
-            "/library/sections?"
-            + urlencode(
-                {
-                    "name": "Synthetic canary",
-                    "type": "movie",
-                    "agent": "tv.plex.agents.movie",
-                    "scanner": "Plex Movie",
-                    "language": "en-US",
-                    "location": "/media",
-                }
-            ),
-            "POST",
+    def create_library(self, name, location, *, series=False, only_library=False):
+        permissions = self.exec(
+            "sh",
+            "-ec",
+            'test -d "$1" && test -r "$1" && test -x "$1"',
+            "check-library",
+            location,
+            check=False,
         )
-        response = ET.fromstring(self.http("/library/sections"))
-        sections = response.findall("Directory")
-        require(len(sections) == 1, "fresh Plex config must have exactly one library")
-        return int(sections[0].attrib["key"])
+        require(
+            permissions.returncode == 0,
+            f"Plex cannot read or traverse the synthetic library mount {location}",
+        )
+        kind = "show" if series else "movie"
+        query = urlencode(
+            {
+                "name": name,
+                "type": kind,
+                "agent": "tv.plex.agents.series" if series else "tv.plex.agents.movie",
+                "scanner": "Plex TV Series" if series else "Plex Movie",
+                "language": "en-US",
+                "location": location,
+            }
+        )
+        attempted = False
+        awaiting_visibility = False
+
+        def create_or_find():
+            nonlocal attempted, awaiting_visibility
+            body = self.http("/library/sections", ready=True)
+            if not body:
+                return None
+            catalogue = ET.fromstring(body)
+            require(
+                catalogue.tag == "MediaContainer", "unexpected Plex catalogue response"
+            )
+            sections = catalogue.findall("Directory")
+            matches = [section for section in sections if section.get("title") == name]
+            if matches:
+                require(
+                    attempted and len(matches) == 1,
+                    f"unexpected existing library {name}",
+                )
+                require(
+                    not only_library or len(sections) == 1,
+                    "fresh Plex config must have exactly one library",
+                )
+                match = matches[0]
+                require(
+                    match.get("type") == kind
+                    and [entry.get("path") for entry in match.findall("Location")]
+                    == [location],
+                    f"unexpected library type or location for {name}",
+                )
+                return int(match.attrib["key"])
+            if awaiting_visibility:
+                return None
+
+            # Catalogue reads can succeed before Plex registers its library agents.
+            # Retry a rejection only after a fresh catalogue read confirms absence.
+            attempted = True
+            try:
+                self.http(f"/library/sections?{query}", "POST")
+            except HTTPResponseError as exc:
+                if exc.status != "400":
+                    raise
+                raise PendingRequest(str(exc)) from exc
+            except PendingRequest:
+                # The server may have received this request. Reconcile without resending.
+                awaiting_visibility = True
+                raise
+            awaiting_visibility = True
+            return None
+
+        return wait_for(
+            f"creating synthetic library {name}", create_or_find, seconds=150
+        )
+
+    def import_media(self):
+        return self.create_library("Synthetic canary", "/media", only_library=True)
 
     def find_item(self, section, fixture):
         response = ET.fromstring(self.http(f"/library/sections/{section}/all"))

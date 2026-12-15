@@ -14,7 +14,6 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path, PurePosixPath
-from urllib.parse import urlencode
 
 import run as integration
 
@@ -151,7 +150,14 @@ def create_fixtures(scratch):
         if case.path != case.target:
             entry.parent.mkdir(parents=True, exist_ok=True)
             entry.symlink_to(case.target)
-        shutil.copyfile(original.with_suffix(".en.srt"), entry.with_suffix(".en.srt"))
+        target.chmod(0o644)
+        sidecar = entry.with_suffix(".en.srt")
+        shutil.copyfile(original.with_suffix(".en.srt"), sidecar)
+        sidecar.chmod(0o644)
+
+    # Bind mounts retain host permissions when lab capabilities are dropped.
+    for directory, _, _ in os.walk(tree):
+        Path(directory).chmod(0o755)
 
     integration.passed(
         "verified mapped fixtures with ffprobe, including MOV_TEXT in a renamed MP4"
@@ -208,12 +214,6 @@ class LayoutLab(integration.Lab):
         integration.require(
             version == self.pin.version, "Plex identity differs from image pin"
         )
-        integration.wait_for(
-            "Plex catalogue migrations",
-            lambda: self.http("/library/sections", ready=True),
-            seconds=150,
-        )
-
         for case in CASES:
             result = self.exec("realpath", "-e", str(case.path))
             integration.require(
@@ -223,30 +223,9 @@ class LayoutLab(integration.Lab):
         integration.passed("resolved all mapped fixture paths in the lab")
 
     def import_library(self, library):
-        series = library == "/shows"
-        name = f"Synthetic {library.lstrip('/')}"
-        self.http(
-            "/library/sections?"
-            + urlencode(
-                {
-                    "name": name,
-                    "type": "show" if series else "movie",
-                    "agent": "tv.plex.agents.series"
-                    if series
-                    else "tv.plex.agents.movie",
-                    "scanner": "Plex TV Series" if series else "Plex Movie",
-                    "language": "en-US",
-                    "location": library,
-                }
-            ),
-            "POST",
+        return self.create_library(
+            f"Synthetic {library.lstrip('/')}", library, series=library == "/shows"
         )
-        sections = ET.fromstring(self.http("/library/sections")).findall("Directory")
-        matches = [section for section in sections if section.get("title") == name]
-        integration.require(
-            len(matches) == 1, f"expected one synthetic library for {library}"
-        )
-        return int(matches[0].attrib["key"])
 
     def find_case(self, section, case):
         listing = f"/library/sections/{section}/all"
