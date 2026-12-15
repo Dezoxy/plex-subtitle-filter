@@ -1,0 +1,108 @@
+#!/bin/sh
+set -eu
+
+bundle=/opt/plex-subtitle-filter
+plex=/usr/lib/plexmediaserver
+scanner="$plex/Plex Media Scanner"
+original="$scanner.original"
+
+fail() {
+    printf 'plex-subtitle-filter: %s\n' "$*" >&2
+    exit 78
+}
+
+hash() {
+    record=$(sha256sum -- "$1") || return 1
+    printf '%s\n' "${record%% *}"
+}
+
+check_hash() {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ "$(hash "$1")" = "$2" ] || fail "$3"
+}
+
+check_bundle() {
+    case ${PSF_BUNDLE_SHA256:-} in
+        ''|*[!0-9a-f]*) fail 'PSF_BUNDLE_SHA256 must be 64 lowercase hexadecimal characters' ;;
+    esac
+    [ "${#PSF_BUNDLE_SHA256}" -eq 64 ] ||
+        fail 'PSF_BUNDLE_SHA256 must be 64 lowercase hexadecimal characters'
+
+    if [ -L "$bundle" ] || ! awk -v directory="$bundle" '
+        $5 == directory { ro = ($6 ~ /(^|,)ro(,|$)/) }
+        END { exit !ro }
+    ' /proc/self/mountinfo; then
+        fail 'bundle must be mounted read-only at /opt/plex-subtitle-filter'
+    fi
+
+    for name in start scanner filter.so compat.tsv SHA256SUMS; do
+        [ -f "$bundle/$name" ] && [ ! -L "$bundle/$name" ] ||
+            fail "missing or unexpected bundle file: $name"
+    done
+    check_hash "$bundle/SHA256SUMS" "$PSF_BUNDLE_SHA256" 'bundle manifest hash mismatch'
+    expected=$(cd "$bundle" && sha256sum start scanner filter.so compat.tsv) ||
+        fail 'cannot hash bundle content'
+    printf '%s\n' "$expected" | cmp -s - "$bundle/SHA256SUMS" ||
+        fail 'bundle content does not match SHA256SUMS'
+}
+
+check_plex() {
+    package=$(dpkg-query -W -f='${db:Status-Status} ${Version}' plexmediaserver 2>/dev/null) ||
+        fail 'cannot query the Plex package version'
+    case "$package" in
+        'installed '*) version=${package#installed } ;;
+        *) fail 'Plex package is not installed' ;;
+    esac
+    row=$(awk -F '\t' -v version="$version" '
+        $1 == version && NF == 5 { count++; print $3, $4, $5 }
+        END { if (count != 1) exit 1 }
+    ' "$bundle/compat.tsv") || fail "unsupported Plex package version: $version"
+    read -r server_sha scanner_sha format_sha <<EOF_ROW
+$row
+EOF_ROW
+    check_hash "$plex/Plex Media Server" "$server_sha" 'Plex Media Server hash mismatch'
+    check_hash "$plex/lib/libavformat.so.60" "$format_sha" 'libavformat hash mismatch'
+    scanner_installed=0
+    original_preserved=0
+    [ -f "$scanner" ] && [ ! -L "$scanner" ] && [ -x "$scanner" ] ||
+        fail 'unexpected installed scanner'
+    if [ -e "$original" ] || [ -L "$original" ]; then
+        [ -x "$original" ] || fail 'original Plex Media Scanner is not executable'
+        check_hash "$original" "$scanner_sha" 'Plex Media Scanner hash mismatch'
+        original_preserved=1
+        if cmp -s "$scanner" "$bundle/scanner"; then
+            scanner_installed=1
+        else
+            # A stop after ln and before mv leaves both names on the stock inode.
+            [ "$scanner" -ef "$original" ] || fail 'unexpected installed scanner'
+        fi
+    else
+        check_hash "$scanner" "$scanner_sha" 'Plex Media Scanner hash mismatch'
+    fi
+}
+
+[ "$#" -le 1 ] || fail 'expected no arguments, --check, or --install-only'
+mode=${1:-run}
+case "$mode" in
+    --check|--install-only) ;;
+    run) [ "$#" -eq 0 ] || fail 'unexpected entrypoint argument' ;;
+    *) fail 'unexpected entrypoint argument' ;;
+esac
+[ "${VERSION:-}" = docker ] || fail 'VERSION=docker is required'
+check_bundle
+check_plex
+[ "$mode" != --check ] || exit 0
+
+if [ "$scanner_installed" -eq 0 ]; then
+    temporary=$(mktemp "$plex/.plex-subtitle-filter.XXXXXX") || fail 'cannot stage scanner wrapper'
+    trap 'rm -f -- "$temporary"' EXIT
+    trap 'exit 1' HUP INT TERM
+    install -m 755 -- "$bundle/scanner" "$temporary" || fail 'cannot stage scanner wrapper'
+    # Keep the original in place until the replacement is ready to rename.
+    if [ "$original_preserved" -eq 0 ]; then
+        ln -T -- "$scanner" "$original" || fail 'cannot preserve original scanner'
+    fi
+    mv -fT -- "$temporary" "$scanner" || fail 'cannot install scanner wrapper'
+fi
+
+[ "$mode" != --install-only ] || exit 0
+exec /init

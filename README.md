@@ -1,0 +1,121 @@
+# Plex subtitle filter
+
+An experimental scanner patch for LinuxServer.io Plex Media Server on
+Linux x86-64. Plex can catalogue a film with just its external subtitles
+without rewriting the film or changing the database schema.
+
+**This hides all embedded subtitles in eligible files**, including forced,
+SDH and bitmap tracks. Have replacements ready before running Analyze.
+[Direct Play](https://support.plex.tv/articles/200250387-streaming-media-direct-play-and-direct-stream/)
+still sends the original file. A player can discover its own tracks.
+
+## How it works
+
+The [launcher](runtime/start) checks the bundle and Plex build, installs a
+wrapper in the container's writable layer, then hands off to `/init`.
+Only scanner analysis and deep analysis load the [filter](src/filter.c).
+After FFmpeg discovers the streams, the filter reports embedded subtitles
+as data. Audio and video keep their original indices. Plex builds its own
+inventory and can still serve external SRT files.
+
+Keeping the embedded tracks out of that inventory avoids an extra reader
+when Plex would otherwise extract a subtitle from the movie. This can
+matter on an on-demand filesystem. See the
+[architecture and decisions](docs/architecture/README.md)
+for the scope, failure modes and alternatives.
+
+## Build and validate
+
+Use local Docker with Linux amd64 support, Python 3.10 or later and FFmpeg
+with H.264 encoding. The builder downloads compiler and FFmpeg development
+packages. The two [pinned Plex images](runtime/compat.tsv) must be cached.
+This repository contains no Plex binaries or media.
+
+```sh
+cut -f2 runtime/compat.tsv | while read -r digest; do
+  docker pull --platform linux/amd64 "lscr.io/linuxserver/plex@$digest"
+done
+./scripts/build.sh
+./tests/unit/runtime.sh "$PWD/build/bundle"
+python3 -m unittest discover -s tests/integration
+```
+
+On native Linux x86-64, run the isolated Plex suite with
+`python3 tests/integration/run.py`. With Docker Desktop on Apple Silicon,
+supply a static Linux user-mode emulator and the local Docker context.
+
+```sh
+python3 tests/integration/run.py --context desktop-linux \
+  --qemu /absolute/path/to/qemu-x86_64
+```
+
+The runner uses synthetic files under `/media`, disposable state and
+isolated containers. The builder tests directory pairs separately.
+It needs no Plex account. It launches the server directly to exercise
+scanner behavior. A fresh stock import provides the comparison baseline.
+Test the full image entrypoint and recovery with a disposable copy of your
+library before rollout.
+
+## Runtime contract
+
+Deployment belongs in the infrastructure project. Keep the exact tested
+bundle together and record the SHA-256 of `build/bundle/SHA256SUMS`
+independently. The launcher itself runs before it can check any hash.
+Only allow trusted writers to change the bundle and its parent directory.
+
+| Setting | Required value |
+| --- | --- |
+| Image | `lscr.io/linuxserver/plex@` followed by a digest from [compat.tsv](runtime/compat.tsv) |
+| Platform | `linux/amd64`, writable container layer |
+| Mount | `build/bundle` at `/opt/plex-subtitle-filter`, read-only |
+| Entrypoint | `/opt/plex-subtitle-filter/start` with no arguments |
+| `VERSION` | `docker` to keep the [image version](https://docs.linuxserver.io/images/docker-plex/) |
+| `PSF_BUNDLE_SHA256` | The trusted 64-character lowercase manifest digest |
+| `PSF_ROOT_PAIRS` | Optional list of input and resolved directory pairs |
+
+### Choose the library paths
+
+By default, both paths must be beneath `/media`. To handle symlinks,
+replace that default with explicit pairs of **container paths**. Mount
+both sides so the scanner can follow the link. For example, set
+
+```sh
+PSF_ROOT_PAIRS='/library=/vault/videos;/shows=/vault/episodes'
+```
+
+This allows `/library/Clip.mkv` pointing to `/vault/videos/Clip.mkv`.
+A link into `/vault/episodes` from that same library stays unfiltered.
+A real MP4 carrying MOV_TEXT can have a `.mkv` name. The filter checks
+FFmpeg's detected format. Keep unrelated libraries outside the pairs.
+Use absolute directories without a trailing slash, duplicate separators,
+or dot components. Reserve `=` and `;` for the mapping syntax. An empty
+or malformed setting disables filtering for the entire list. An unmatched
+path leaves embedded subtitles visible. Verify both sides with a canary
+after changing a mount or root pair.
+
+## Check the result
+
+Run Analyze on a known fixture with embedded subtitles and wait for it
+to finish. Pass fresh Plex metadata XML for that one item to the checker.
+
+```sh
+python3 scripts/check_inventory.py --part '/media/Canary (2025).mkv' < canary.xml
+```
+
+The default check requires video at index 0, audio at 1 and 3, an English
+external SRT matching the filename and no embedded subtitles. A mismatch
+returns a nonzero exit code. This is a manual or automated test command.
+There is no background monitor.
+
+An unsupported Plex build or a bad bundle can prevent startup. Keep a
+consistent backup and the original container configuration. To remove the
+patch, recreate the container at the same Plex version with the stock
+entrypoint and no bundle. Reanalyze affected items to refresh the catalogue.
+Check saved subtitle selections separately. Repeat validation on upgrades.
+
+## Contributing
+
+Start with [AGENTS.md](AGENTS.md) and the [documentation index](docs/README.md).
+This independent project is licensed under [GPL-3.0-only](LICENSE).
+[Third-party tooling](.claude/UPSTREAM.md) retains its own notices.
+This project is unaffiliated with Plex and LinuxServer.io.

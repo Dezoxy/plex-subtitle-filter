@@ -1,0 +1,94 @@
+#!/bin/sh
+set -eu
+ulimit -c 0
+
+plex=/usr/lib/plexmediaserver
+if [ "${PSF_TEST_BUILDER:-}" != 1 ] || [ ! -f /.dockerenv ] ||
+    [ ! -f /work/tests/unit/filter.c ] || [ -L "$plex" ] ||
+    { [ -d "$plex" ] && [ -n "$(ls -A "$plex")" ]; } ||
+    [ -L /media ] || { [ -d /media ] && [ -n "$(ls -A /media)" ]; }; then
+    printf '%s\n' 'Refusing to create fixtures outside an empty test builder container' >&2
+    exit 1
+fi
+
+scratch=$(mktemp -d)
+scanner="$plex/Plex Media Scanner.original"
+other="$plex/Other Scanner"
+filter=${1:?pass the built filter path}
+matroska=matroska,webm
+mp4=mov,mp4,m4a,3gp,3g2,mj2
+unset PSF_ROOT_PAIRS
+
+mkdir -p "$plex" /media
+gcc -Wall -Wextra -Werror -fPIC -shared -o "$scratch/libtest_passthrough.so" /work/tests/unit/passthrough.c
+gcc -Wall -Wextra -Werror -o "$scanner" /work/tests/unit/filter.c \
+    -L"$scratch" -ltest_passthrough -Wl,-rpath,"$scratch"
+cp "$scanner" "$other"
+cp "$scanner" "$scratch/Plex Media Scanner.original"
+
+touch /media/test.mkv /media/test.WEBM /media/test.mp4 /media/test.mov \
+    /media/test.srt "$scratch/outside.mkv"
+ln -s "$scratch/outside.mkv" /media/outside.mkv
+ln -s /media/test.mkv "$scratch/inside.mkv"
+ln -s /media/test.srt /media/mislabeled.mkv
+mkdir /media/directory.mkv
+
+run() {
+    executable=$1
+    shift
+    LD_PRELOAD="$filter" "$executable" "$@"
+}
+
+run "$scanner" "$matroska" /media/test.mkv 0 1 1
+run "$scanner" "$matroska" /media/test.WEBM 0 1 1
+run "$scanner" "$mp4" /media/test.mp4 7 1 1
+run "$scanner" "$matroska" /media/test.mkv 0 0 unset
+run "$scanner" "$matroska" /media/test.mkv 0 0 true
+run "$other" "$matroska" /media/test.mkv 0 0 1
+run "$scratch/Plex Media Scanner.original" "$matroska" /media/test.mkv 0 0 1
+run "$scanner" "$matroska" /media/test.mkv -5 0 1
+run "$scanner" srt /media/test.srt 0 0 1
+run "$scanner" srt /media/test.mkv 0 0 1
+run "$scanner" "$mp4" /media/test.mov 0 0 1
+run "$scanner" "$matroska" /media/test.srt 0 0 1
+run "$scanner" "$matroska" /media/mislabeled.mkv 0 0 1
+run "$scanner" "$matroska" /media/directory.mkv 0 0 1
+run "$scanner" "$matroska" /media/nonexistent.mkv 0 0 1
+run "$scanner" "$matroska" "$scratch/outside.mkv" 0 0 1
+run "$scanner" "$matroska" "$scratch/inside.mkv" 0 0 1
+run "$scanner" "$mp4" https://example.invalid/media/test.mp4 0 0 1
+run "$scanner" "$matroska" /media/outside.mkv 0 0 1
+
+mkdir -p /media/library /media/library-extra /media/shows/series /media/vault/videos \
+    /media/vault/videos-extra /media/vault/episodes
+touch /media/vault/videos/film.mkv /media/vault/videos/film.srt \
+    /media/vault/videos-extra/film.mkv /media/vault/episodes/episode.mkv
+ln -s /media/vault/videos/film.mkv /media/library/film.mkv
+ln -s /media/vault/videos/film.srt /media/library/film.srt
+ln -s /media/vault/videos/film.mkv /media/library-extra/film.mkv
+ln -s /media/vault/episodes/episode.mkv /media/shows/series/episode.mkv
+ln -s /media/vault/episodes/episode.mkv /media/library/wrong-pair.mkv
+ln -s /media/vault/videos-extra/film.mkv /media/library/wrong-prefix.mkv
+ln -s "$scratch/outside.mkv" /media/library/escape.mkv
+
+roots='/media/library=/media/vault/videos;/media/shows=/media/vault/episodes'
+PSF_ROOT_PAIRS="$roots" run "$scanner" "$matroska" /media/library/film.mkv 0 1 1
+PSF_ROOT_PAIRS="$roots" run "$scanner" "$mp4" /media/shows/series/episode.mkv 0 1 1
+PSF_ROOT_PAIRS="$roots" run "$scanner" srt /media/library/film.srt 0 0 1
+PSF_ROOT_PAIRS="$roots" run "$scanner" "$matroska" /media/test.mkv 0 0 1
+PSF_ROOT_PAIRS="$roots" run "$scanner" "$matroska" /media/library/wrong-pair.mkv 0 0 1
+PSF_ROOT_PAIRS="$roots" run "$scanner" "$matroska" /media/library/wrong-prefix.mkv 0 0 1
+PSF_ROOT_PAIRS="$roots" run "$scanner" "$matroska" /media/library/escape.mkv 0 0 1
+PSF_ROOT_PAIRS="$roots" run "$scanner" "$matroska" /media/library-extra/film.mkv 0 0 1
+PSF_ROOT_PAIRS="$roots" run "$scanner" "$matroska" /media/library/../library/film.mkv 0 0 1
+PSF_ROOT_PAIRS="$roots" run "$scanner" "$matroska" /media/library/./film.mkv 0 0 1
+PSF_ROOT_PAIRS="$roots" run "$scanner" "$matroska" /media/library//film.mkv 0 0 1
+PSF_ROOT_PAIRS='' run "$scanner" "$matroska" /media/test.mkv 0 0 1
+
+for malformed in '/media/bad' '/media/bad=' '=/media/bad' '/=/media/bad' '/media/bad=/' \
+    '/media/bad=relative' '/media/bad=/media/../bad' '/media/bad/=/media/vault' \
+    '/media/bad=/media=b' ''; do
+    PSF_ROOT_PAIRS="$roots;$malformed" run "$scanner" "$matroska" /media/library/film.mkv 0 0 1
+done
+
+printf '%s\n' '41 filter scenarios passed (return values, stream metadata, activation, format, paths, and external subtitles)'

@@ -1,0 +1,51 @@
+#!/bin/sh
+set -eu
+
+bundle=/opt/plex-subtitle-filter
+original='/usr/lib/plexmediaserver/Plex Media Scanner.original'
+action=
+
+for arg do
+    case "$arg" in
+        --) break ;;
+        --analyze|-a) action=${action:-analyze} ;;
+        --analyze-deeply) action=analyze-deeply ;;
+    esac
+done
+
+unset PSF_ANALYZE LD_PRELOAD
+if [ -z "$action" ]; then
+    if [ "${PSF_QEMU:-}" = 1 ]; then
+        exec /lab/qemu-x86_64 "$original" "$@"
+    fi
+    exec "$original" "$@"
+fi
+
+fail() {
+    printf 'plex-subtitle-filter: %s\n' "$*" >&2
+    exit 78
+}
+
+case ${PSF_BUNDLE_SHA256:-} in
+    ''|*[!0-9a-f]*) fail 'PSF_BUNDLE_SHA256 must be 64 lowercase hexadecimal characters' ;;
+esac
+[ "${#PSF_BUNDLE_SHA256}" -eq 64 ] ||
+    fail 'PSF_BUNDLE_SHA256 must be 64 lowercase hexadecimal characters'
+
+# Check the verifier against the pinned manifest before running its code.
+manifest="$bundle/SHA256SUMS"
+[ -f "$manifest" ] && [ ! -L "$manifest" ] || fail 'missing or unexpected bundle file: SHA256SUMS'
+manifest_hash=$(sha256sum -- "$manifest") || fail 'cannot hash bundle manifest'
+[ "${manifest_hash%% *}" = "${PSF_BUNDLE_SHA256:-}" ] || fail 'bundle manifest hash mismatch'
+read -r start_sha manifest_name < "$manifest" || fail 'cannot read bundle manifest'
+[ "$manifest_name" = start ] || fail 'unexpected bundle manifest'
+[ -f "$bundle/start" ] && [ ! -L "$bundle/start" ] || fail 'missing or unexpected bundle file: start'
+start_hash=$(sha256sum -- "$bundle/start") || fail 'cannot hash start'
+[ "${start_hash%% *}" = "$start_sha" ] || fail 'bundle start hash mismatch'
+"$bundle/start" --check
+
+printf 'plex-subtitle-filter action=%s\n' "$action" >&2
+if [ "${PSF_QEMU:-}" = 1 ]; then
+    exec /lab/qemu-x86_64 -E "LD_PRELOAD=$bundle/filter.so" -E PSF_ANALYZE=1 "$original" "$@"
+fi
+PSF_ANALYZE=1 LD_PRELOAD="$bundle/filter.so" exec "$original" "$@"

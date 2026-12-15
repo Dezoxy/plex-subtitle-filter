@@ -1,0 +1,95 @@
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+CHECKER = Path(__file__).resolve().parents[2] / "scripts" / "check_inventory.py"
+PART = "/media/Synthetic (2025).mkv"
+SIDECAR = "/media/Synthetic (2025).en.srt"
+VIDEO = '<Stream streamType="1" index="0" codec="h264"/>'
+AUDIO_FIRST = '<Stream streamType="2" index="1" codec="aac"/>'
+AUDIO_LAST = '<Stream streamType="2" index="3" codec="aac"/>'
+EMBEDDED = '<Stream streamType="3" index="2" codec="srt" languageCode="eng"/>'
+EXTERNAL = f'<Stream streamType="3" file="{SIDECAR}" codec="srt" languageCode="eng"/>'
+FILTERED = VIDEO + AUDIO_FIRST + AUDIO_LAST + EXTERNAL
+
+
+def metadata(streams):
+    return f'<MediaContainer><Video><Media><Part file="{PART}">{streams}</Part></Media></Video></MediaContainer>'
+
+
+def check(xml, *options):
+    return subprocess.run(
+        [sys.executable, CHECKER, *options],
+        input=xml,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+
+class InventoryTest(unittest.TestCase):
+    def test_exact_filtered_inventory_preserves_index_after_embedding_gap(self):
+        result = check(metadata(FILTERED))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PASS", result.stdout)
+
+    def test_rejects_embedded_even_with_both_audio_streams_and_sidecar(self):
+        self.assertEqual(check(metadata(FILTERED + EMBEDDED)).returncode, 1)
+
+    def test_accepts_unfiltered_control_only_with_expected_embedded_index(self):
+        valid = check(metadata(FILTERED + EMBEDDED), "--embedded-index", "2")
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+        self.assertEqual(
+            check(metadata(FILTERED), "--embedded-index", "2").returncode, 1
+        )
+
+    def test_rejects_missing_renumbered_and_duplicate_audio(self):
+        for replacement in ("", AUDIO_LAST.replace('"3"', '"2"'), AUDIO_FIRST):
+            with self.subTest(replacement=replacement):
+                self.assertEqual(
+                    check(
+                        metadata(FILTERED.replace(AUDIO_LAST, replacement))
+                    ).returncode,
+                    1,
+                )
+
+    def test_rejects_wrong_video_even_if_audio_and_sidecar_are_correct(self):
+        result = check(metadata(FILTERED.replace('index="0"', 'index="4"')))
+        self.assertEqual(result.returncode, 1)
+
+    def test_rejects_missing_extra_and_wrong_sidecar(self):
+        for replacement in (
+            "",
+            EXTERNAL * 2,
+            EXTERNAL.replace(".en.srt", ".fr.srt"),
+            EXTERNAL.replace('"eng"', '"deu"'),
+            EXTERNAL.replace('"srt"', '"ass"'),
+        ):
+            with self.subTest(replacement=replacement):
+                self.assertEqual(
+                    check(metadata(FILTERED.replace(EXTERNAL, replacement))).returncode,
+                    1,
+                )
+
+    def test_rejects_malformed_or_ambiguous_documents(self):
+        for xml in (
+            "<MediaContainer>",
+            "<MediaContainer/>",
+            metadata(FILTERED + '<Stream streamType="4"/>'),
+            metadata(FILTERED).replace('index="3"', ""),
+            metadata(FILTERED).replace("</Video>", "</Video><Video/>"),
+        ):
+            with self.subTest(xml=xml):
+                result = check(xml)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("FAIL", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_accepts_mp4_canary_audio_index_and_verifies_identity_when_given(self):
+        xml = metadata(VIDEO + AUDIO_FIRST + EXTERNAL).replace(".mkv", ".mp4")
+        result = check(
+            xml, "--audio-index", "1", "--part", PART.replace(".mkv", ".mp4")
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(check(xml, "--audio-index", "1", "--part", PART).returncode, 1)
