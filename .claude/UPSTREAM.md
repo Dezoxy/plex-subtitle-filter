@@ -24,3 +24,6 @@ The skill copies under `.agents/skills/` mirror `.claude/skills/`.
 
 The command guard and advisory edit hooks adapt development-base checks.
 The shared file event reader handles Claude and Codex inputs.
+
+The C review and build roles adapt ECC C++ guidance to the C filter.
+The Plex integration and compatibility roles describe this project.

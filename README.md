@@ -44,19 +44,20 @@ done
 python3 -m unittest discover -s tests/integration
 ```
 
-On native Linux x86-64, run the isolated Plex suite with
-`python3 tests/integration/run.py`. With Docker Desktop on Apple Silicon,
-supply a static Linux user-mode emulator and the local Docker context.
+Run `scripts/regression.sh fast` for documentation and unit checks.
+On native Linux x86-64, `scripts/regression.sh full` also builds the
+bundle and runs the runtime and inventory suites. On Apple Silicon
+with Docker Desktop, supply a static Linux user-mode emulator.
 
 ```sh
-python3 tests/integration/run.py --context desktop-linux \
-  --qemu /absolute/path/to/qemu-x86_64
+scripts/regression.sh full --context desktop-linux --qemu /absolute/path/to/qemu-x86_64
 ```
 
-The runner uses synthetic files under `/media`, disposable state and
-isolated containers. The builder tests directory pairs separately.
-It needs no Plex account. It launches the server directly to exercise
-scanner behavior. A fresh stock import provides the comparison baseline.
+The runners use synthetic files under `/media` and in
+[mapped libraries](docs/plan.md#mapped-library-acceptance-test),
+disposable state and isolated containers. They need no Plex account.
+They launch the server directly to exercise scanner behavior.
+A fresh stock import provides the comparison baseline.
 Test the full image entrypoint and recovery with a disposable copy of your
 library before rollout.
 

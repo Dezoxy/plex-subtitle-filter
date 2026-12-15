@@ -32,3 +32,7 @@ regression scope and acceptance evidence.
 Use local Docker, pinned images, synthetic media and disposable state
 for integration runs. The [build guide](../../../README.md#build-and-validate)
 lists the commands and prerequisites.
+
+Use `scripts/regression.sh fast` for the baseline. Use
+`scripts/regression.sh full` for the builder, runtime, default library
+and mapped library checks on every supported pin.
