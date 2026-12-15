@@ -21,7 +21,7 @@ defaults:
 jobs:
   qualify:
     name: Qualify and package on Linux amd64
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     outputs:
       tag-object: ${{ steps.source.outputs.tag-object }}
@@ -86,7 +86,7 @@ jobs:
     name: Attest and publish the verified tag
     if: vars.PSF_RELEASE_TAGS_PROTECTED == 'true' && github.event_name == 'push' && github.ref_type == 'tag' && needs.qualify.outputs.tag-object != ''
     needs: qualify
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: write
