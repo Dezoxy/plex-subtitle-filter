@@ -9,8 +9,9 @@ commit, which can differ from the final squash commit.
 
 ## Publishing
 
-Before the first release, restrict version tag creation to the owner
-and prevent tag updates and deletions. Require a reviewed commit from
+Keep version tag creation restricted to the owner. Block updates and
+deletions with a separate ruleset without bypasses. Require a reviewed
+commit from
 protected main. Check that the release workflow and supported image pins
 match that commit. Publish only with explicit owner authorization.
 
@@ -32,6 +33,25 @@ the GitHub release. Never move a tag or replace an existing release.
 | `SHA256SUMS` | Checksums for the archive and report |
 
 ## Verifying a published release
+
+Use the trusted project checkout with the reviewed commit available
+locally. Set `TAG` to the approved version and `COMMIT` to its full commit
+ID from the merged PR. The verifier checks the attestation identity,
+tag, commit, image, report and archive against the approved Git objects.
+It expects report schema 1 and refuses rehearsal reports.
+
+```bash
+set -euo pipefail
+assets=$(mktemp -d)
+gh release download "${TAG:?}" -R Dezoxy/plex-subtitle-filter -D "$assets"
+python3 scripts/verify_release.py --assets "$assets" --tag "$TAG" --commit "${COMMIT:?}" --source .
+```
+
+Keep these files private and unchanged until installation. Use the
+repository and digest from the single verified image record. Never
+select a newer candidate independently of its patch release.
+
+## Manual inspection
 
 Use an empty directory on Linux. Set `TAG` to the approved version and
 `COMMIT` to the independently reviewed full commit ID. Use the GitHub CLI
