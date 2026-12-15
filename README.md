@@ -70,7 +70,7 @@ Only allow trusted writers to change the bundle and its parent directory.
 
 | Setting | Required value |
 | --- | --- |
-| Image | Exact [tag and digest](runtime/plex-image.txt) from the qualified release |
+| Image | Repository and digest from the [verified release report](docs/releases.md) |
 | Platform | `linux/amd64`, writable container layer |
 | Mount | `build/bundle` at `/opt/plex-subtitle-filter`, read-only |
 | Entrypoint | `/opt/plex-subtitle-filter/start` with no arguments |

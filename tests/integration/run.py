@@ -803,7 +803,9 @@ def exercise(args):
             "supplied bundle pin differs from SHA256SUMS",
         )
         compat = bundle / "compat.tsv"
-        pins = read_current_compat(compat) if args.bundle is None else read_compat(compat)
+        pins = (
+            read_current_compat(compat) if args.bundle is None else read_compat(compat)
+        )
         for pin in pins:
             docker.verify_image(pin)
         media = generate_fixtures(scratch)

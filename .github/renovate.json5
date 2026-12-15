@@ -12,6 +12,8 @@
       description: 'Propose stable short-tag Plex candidates for native qualification.',
       matchDatasources: ['docker'],
       matchPackageNames: ['lscr.io/linuxserver/plex'],
+      // This registry does not expose release timestamps to Renovate.
+      minimumReleaseAgeBehaviour: 'timestamp-optional',
       versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$',
     },
     {
