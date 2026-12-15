@@ -14,6 +14,7 @@ Maintainers should compare the [filter](../../src/filter.c),
 | [0002](decisions/0002-match-library-roots.md) | Accepted | Why each input directory has its own target |
 | [0003](decisions/0003-pin-the-bundle.md) | Accepted | Why deployment and version selection are separate |
 | [0004](decisions/0004-qualify-scanner-changes.md) | Accepted | How to compare stock and filtered scans |
+| [0005](decisions/0005-qualify-release-bundles.md) | Accepted | How to publish the tested bundle |
 
 ## View register
 

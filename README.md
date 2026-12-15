@@ -141,3 +141,10 @@ the filter or qualifying a new Plex build.
 [Renovate](.github/renovate.json5) proposes dependency updates through
 pull requests. Keep Plex compatibility changes manual and verify the
 scanner inventory before accepting a new image.
+
+## Release verification
+
+The [release workflow](.github/workflows/release.yml) rehearses native
+Linux amd64 qualification on pull requests. A version tag runs the
+checks again before publication. See the [release guide](docs/releases.md)
+for the archive contents, compatibility report and provenance checks.
