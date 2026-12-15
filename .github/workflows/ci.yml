@@ -75,7 +75,7 @@ jobs:
           docker pull "$SHELLCHECK_IMAGE"
           docker run --rm --pull never --network none \
             --volume "$PWD:/repo:ro" --workdir /repo "$SHELLCHECK_IMAGE" \
-            scripts/*.sh tests/unit/*.sh runtime/start runtime/scanner
+            .claude/hooks/*.sh scripts/*.sh tests/unit/*.sh runtime/start runtime/scanner
 
   secret-scan:
     name: Secret scan
