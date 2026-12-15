@@ -103,16 +103,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Cache the supported Plex images by digest
+      - name: Cache the supported Plex image by digest
         run: |
-          while IFS=$'\t' read -r _version digest _checksums; do
-            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              echo '::error::Invalid Plex image digest in runtime/compat.tsv'
-              exit 1
-            fi
-            docker pull --platform linux/amd64 "lscr.io/linuxserver/plex@$digest"
-          done < runtime/compat.tsv
+          digest=$(cut -f2 runtime/compat.tsv)
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo '::error::Expected one Plex image digest in runtime/compat.tsv'
+            exit 1
+          fi
+          docker pull --platform linux/amd64 "lscr.io/linuxserver/plex@$digest"
       - name: Build the bundle and run C fixtures
         run: ./scripts/build.sh
-      - name: Exercise the launcher on pinned Plex images
+      - name: Exercise the launcher on the pinned Plex image
         run: ./tests/unit/runtime.sh "$PWD/build/bundle"

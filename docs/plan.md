@@ -2,7 +2,7 @@
 
 ## Current scope
 
-The initial patch targets two pinned Linux x86-64 Plex builds. Work in
+The patch targets one pinned Linux x86-64 build of Plex 1.43.6. Work in
 this repository ends at a tested bundle and its documented interface.
 The deployment project selects hosts, supplies paths and owns rollout.
 
@@ -10,7 +10,7 @@ The deployment project selects hosts, supplies paths and owns rollout.
 
 1. Build on a trusted machine. Require the C filter scenarios, launcher
    checks and Python tests to pass. Record the manifest digest.
-2. Run the synthetic stock and filtered tests on every supported version.
+2. Run the synthetic stock and filtered tests on the pinned build.
    Compare video and audio indices, embedded tracks and the external SRT
    after import and analysis. A successful process exit is insufficient.
 3. Exercise representative directory mappings. Include a cross-library
@@ -31,7 +31,7 @@ this project.
 | --- | --- | --- |
 | Documentation, hooks, Python helpers | `scripts/regression.sh fast` | Documentation checks, unit tests and generated agents |
 | Architecture decisions or model | `make check` | Structurizr validation and inspection |
-| C filter, runtime, packaging or image pins | `scripts/regression.sh full` | Fast checks, build, C fixtures, launcher and both inventory suites on all pins |
+| C filter, runtime, packaging or image pins | `scripts/regression.sh full` | Fast checks, build, C fixtures, launcher and both inventory suites on the pinned build |
 | Playback or deployment | Disposable target environment | Client, playback mode and recovery results recorded separately |
 
 ## Mapped library acceptance test

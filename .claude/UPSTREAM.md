@@ -27,3 +27,5 @@ The shared file event reader handles Claude and Codex inputs.
 
 The C review and build roles adapt ECC C++ guidance to the C filter.
 The Plex integration and compatibility roles describe this project.
+
+The release verifier follows the local archive and provenance contract.
