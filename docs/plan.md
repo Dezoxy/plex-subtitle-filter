@@ -25,13 +25,20 @@ a supported server setting can supply the same inventory behavior.
 Keep media rewriting, server provisioning and database migrations outside
 this project.
 
+## Regression matrix
+
+| Changed area | Command | Evidence |
+| --- | --- | --- |
+| Documentation, hooks, Python helpers | `scripts/regression.sh fast` | Documentation checks, unit tests and generated agents |
+| Architecture decisions or model | `make check` | Structurizr validation and inspection |
+| C filter, runtime, packaging or image pins | `scripts/regression.sh full` | Fast checks, build, C fixtures, launcher and both inventory suites on all pins |
+| Playback or deployment | Disposable target environment | Client, playback mode and recovery results recorded separately |
+
 ## Mapped library acceptance test
 
-The public Plex runner uses the default directory. For a separate mapped
-library test, start with the [example pairs](../README.md#choose-the-library-paths)
-in a disposable server. Mount synthetic files read-only. Give each a
-unique identity and a matching English SRT beside the library entry.
-Check the actual format with `ffprobe` before importing it.
+The [mapped runner](../tests/integration/layout.py) exercises these
+cases alongside the default library suite in the full run. Each fixture
+has an English SRT beside its library entry.
 
 | Input directory | Resolved directory | Fixture | Expected embedded stream after filtering |
 | --- | --- | --- | --- |
