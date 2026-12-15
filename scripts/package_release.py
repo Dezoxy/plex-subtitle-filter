@@ -11,6 +11,8 @@ import sys
 import tarfile
 from pathlib import Path
 
+from plex_image import PLEX_REPOSITORY, parse_candidate_row, read_candidate
+
 ARCHIVE = "plex-subtitle-filter-linux-amd64.tar.gz"
 REPORT = "compatibility.json"
 MANIFEST = "SHA256SUMS"
@@ -22,8 +24,7 @@ MODES = {
     MANIFEST: 0o644,
 }
 HEX = r"[0-9a-f]{64}"
-VERSION = r"[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]+"
-COMPAT = rf"({VERSION})\t(sha256:{HEX})\t({HEX})\t({HEX})\t({HEX})"
+PATCH_VERSION = r"v[0-9]{4}\.([1-9]|1[0-2])\.(0|[1-9][0-9]*)"
 
 
 def digest(content):
@@ -36,7 +37,7 @@ def checksums(files):
     )
 
 
-def read_bundle(bundle, compat, expected_manifest):
+def read_bundle(bundle, expected_manifest):
     if not stat.S_ISDIR(bundle.lstat().st_mode):
         raise ValueError("bundle must be a directory")
     if {member.name for member in bundle.iterdir()} != MODES.keys():
@@ -57,49 +58,15 @@ def read_bundle(bundle, compat, expected_manifest):
         (name, data) for name, data in files.items() if name != MANIFEST
     ):
         raise ValueError("bundle contents do not match the manifest")
-    if files["compat.tsv"] != compat.read_bytes():
-        raise ValueError("bundle compatibility table differs from the source pins")
     return files
 
 
-def read_images(compat):
-    images = []
-    for line in compat.decode("ascii").splitlines():
-        match = re.fullmatch(COMPAT, line)
-        if match is None:
-            raise ValueError("invalid compatibility table")
-        version, image, server, scanner, library = match.groups()
-        images.append(
-            {
-                "version": version,
-                "digest": image,
-                "server_sha256": server,
-                "scanner_sha256": scanner,
-                "libavformat_sha256": library,
-                "stock_and_filtered": "passed",
-                "mapped_libraries": "passed",
-            }
-        )
-    if (
-        not images
-        or len({image["version"] for image in images}) != len(images)
-        or len({image["digest"] for image in images}) != len(images)
-    ):
-        raise ValueError("compatibility table requires unique version and image pins")
-    return images
-
-
-def verify_regression(lines, images):
-    stock = [f"Testing Plex {image['version']} ({image['digest']})" for image in images]
-    mapped = [
-        f"Testing mapped libraries on Plex {image['version']} (native Linux x86-64)"
-        for image in images
-    ]
+def verify_regression(lines, row):
     expected = [
-        *stock,
-        f"PASS isolated Plex validation covered {len(images)} pinned images",
-        *mapped,
-        f"PASS isolated mapped library validation covered {len(images)} pinned images",
+        f"Testing Plex {row.version} ({row.digest})",
+        "PASS isolated Plex validation covered 1 pinned images",
+        f"Testing mapped libraries on Plex {row.version} (native Linux x86-64)",
+        "PASS isolated mapped library validation covered 1 pinned images",
     ]
     observed = [
         line
@@ -133,6 +100,11 @@ def write_archive(path, files):
 def package(args):
     if not re.fullmatch(r"[0-9a-f]{40}", args.commit):
         raise ValueError("expected a full source commit SHA")
+    if args.patch_version is not None and not re.fullmatch(
+        PATCH_VERSION, args.patch_version
+    ):
+        raise ValueError("expected a patch version in vYYYY.M.N format")
+    candidate = read_candidate(args.compat)
     lines = args.regression_log.read_text(encoding="utf-8").splitlines()
     builds = [
         re.fullmatch(rf"Bundle manifest SHA256: ({HEX})  SHA256SUMS", line)
@@ -144,21 +116,34 @@ def package(args):
             "expected one bundle manifest digest from the regression build"
         )
     manifest = builds[0][1]
-    files = read_bundle(args.bundle, args.compat, manifest)
-    images = read_images(files["compat.tsv"])
-    verify_regression(lines, images)
+    files = read_bundle(args.bundle, manifest)
+    row = parse_candidate_row(files["compat.tsv"], candidate)
+    verify_regression(lines, row)
 
     args.output.mkdir()
     archive = args.output / ARCHIVE
     write_archive(archive, files)
     archive_contents = archive.read_bytes()
     report = {
+        "schema_version": 1,
+        "patch_version": args.patch_version or "rehearsal",
         "commit": args.commit,
         "platform": "linux/amd64",
         "qualification": "scripts/regression.sh full (native)",
         "bundle_manifest_sha256": manifest,
         "archive_sha256": digest(archive_contents),
-        "images": images,
+        "images": [
+            {
+                "repository": PLEX_REPOSITORY,
+                "version": row.version,
+                "digest": row.digest,
+                "server_sha256": row.server_hash,
+                "scanner_sha256": row.scanner_hash,
+                "libavformat_sha256": row.avformat_hash,
+                "stock_and_filtered": "passed",
+                "mapped_libraries": "passed",
+            }
+        ],
     }
     report_contents = (json.dumps(report, indent=2) + "\n").encode("ascii")
     (args.output / REPORT).write_bytes(report_contents)
@@ -171,9 +156,12 @@ def package(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path, required=True)
-    parser.add_argument("--compat", type=Path, required=True)
+    parser.add_argument(
+        "--compat", type=Path, required=True, help="source Plex image pin"
+    )
     parser.add_argument("--regression-log", type=Path, required=True)
     parser.add_argument("--commit", required=True)
+    parser.add_argument("--patch-version", help="release tag in vYYYY.M.N format")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:

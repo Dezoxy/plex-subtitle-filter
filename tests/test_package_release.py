@@ -12,6 +12,8 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "package_release.py"
 RELEASE = "plex-subtitle-filter-linux-amd64.tar.gz"
 VERSION = "1.43.6.12345-abcdef001"
 IMAGE = f"sha256:{'a' * 64}"
+REPOSITORY = "lscr.io/linuxserver/plex"
+PIN = f"{REPOSITORY}:1.43.6@{IMAGE}\n"
 COMMIT = "e" * 40
 
 
@@ -26,7 +28,7 @@ class ReleasePackageTest(unittest.TestCase):
         self.work = Path(scratch.name)
         self.bundle = self.work / "bundle"
         self.bundle.mkdir()
-        self.compat = self.work / "compat.tsv"
+        self.compat = self.work / "plex-image.txt"
         self.log = self.work / "regression.log"
         self.output = self.work / "release"
         self.members = {
@@ -44,7 +46,7 @@ class ReleasePackageTest(unittest.TestCase):
             path = self.bundle / name
             path.write_bytes(data)
             path.chmod(0o644 if name in ("compat.tsv", "SHA256SUMS") else 0o755)
-        self.compat.write_bytes(self.members["compat.tsv"])
+        self.compat.write_text(PIN, encoding="ascii")
         self.log.write_text(
             f"Bundle manifest SHA256: {digest(self.members['SHA256SUMS'])}  SHA256SUMS\n"
             f"Testing Plex {VERSION} ({IMAGE})\n"
@@ -54,7 +56,7 @@ class ReleasePackageTest(unittest.TestCase):
             encoding="ascii",
         )
 
-    def run_package(self, output=None):
+    def run_package(self, output=None, extra_args=()):
         return subprocess.run(
             [
                 sys.executable,
@@ -69,6 +71,7 @@ class ReleasePackageTest(unittest.TestCase):
                 str(self.log),
                 "--output",
                 str(output or self.output),
+                *extra_args,
             ],
             capture_output=True,
             text=True,
@@ -76,8 +79,8 @@ class ReleasePackageTest(unittest.TestCase):
             timeout=10,
         )
 
-    def assert_rejected(self, reason):
-        result = self.run_package()
+    def assert_rejected(self, reason, extra_args=()):
+        result = self.run_package(extra_args=extra_args)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(reason, result.stderr)
         self.assertFalse(self.output.exists())
@@ -108,13 +111,21 @@ class ReleasePackageTest(unittest.TestCase):
 
         report_path = self.output / "compatibility.json"
         report = json.loads(report_path.read_bytes())
+        self.assertEqual(report["schema_version"], 1)
+        self.assertEqual(report["patch_version"], "rehearsal")
         self.assertEqual(report["commit"], COMMIT)
         self.assertEqual(report["platform"], "linux/amd64")
         self.assertEqual(
             report["bundle_manifest_sha256"], digest(self.members["SHA256SUMS"])
         )
         self.assertEqual(report["archive_sha256"], digest(archive.read_bytes()))
+        self.assertEqual(len(report["images"]), 1)
+        self.assertEqual(report["images"][0]["repository"], REPOSITORY)
+        self.assertEqual(report["images"][0]["version"], VERSION)
         self.assertEqual(report["images"][0]["digest"], IMAGE)
+        self.assertEqual(report["images"][0]["server_sha256"], "b" * 64)
+        self.assertEqual(report["images"][0]["scanner_sha256"], "c" * 64)
+        self.assertEqual(report["images"][0]["libavformat_sha256"], "d" * 64)
         self.assertEqual(report["images"][0]["stock_and_filtered"], "passed")
         self.assertEqual(report["images"][0]["mapped_libraries"], "passed")
         self.assertEqual(
@@ -158,9 +169,37 @@ class ReleasePackageTest(unittest.TestCase):
         manifest.symlink_to(copy)
         self.assert_rejected("regular file")
 
-    def test_rejects_incompatible_expected_pin_list(self):
-        self.compat.write_bytes(b"wrong compatibility data")
-        self.assert_rejected("compatibility table differs")
+    def test_reports_explicit_patch_version(self):
+        result = self.run_package(extra_args=("--patch-version", "v2026.12.0"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads((self.output / "compatibility.json").read_bytes())
+        self.assertEqual(report["patch_version"], "v2026.12.0")
+
+    def test_rejects_invalid_explicit_patch_version(self):
+        for value in ("rehearsal", "2026.12.0", "v2026.13.0", "v2026.02.01"):
+            with self.subTest(value=value):
+                self.assert_rejected("patch version", ("--patch-version", value))
+
+    def test_rejects_malformed_source_pin(self):
+        for pin in (
+            self.members["compat.tsv"].decode("ascii"),
+            PIN + PIN,
+            PIN.replace(REPOSITORY, "example.invalid/plex"),
+            PIN.replace(":1.43.6@", ":latest@"),
+            PIN.replace(IMAGE, "sha256:a"),
+        ):
+            with self.subTest(pin=pin):
+                self.compat.write_text(pin, encoding="ascii")
+                self.assert_rejected("must contain one digest-pinned Plex stable tag")
+
+    def test_rejects_version_or_digest_mismatch_with_source_pin(self):
+        for pin in (
+            PIN.replace(":1.43.6@", ":1.43.60@"),
+            PIN.replace(IMAGE, f"sha256:{'e' * 64}"),
+        ):
+            with self.subTest(pin=pin):
+                self.compat.write_text(pin, encoding="ascii")
+                self.assert_rejected("candidate")
 
     def test_rejects_missing_or_emulated_mapped_evidence(self):
         valid = self.log.read_text()

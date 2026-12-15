@@ -299,18 +299,13 @@ def exercise(args):
             "native mode requires Linux x86_64; supply --qemu for emulation",
         )
     docker = integration.Docker(args.context)
-    compat = integration.ROOT / "runtime" / "compat.tsv"
-    pins = integration.read_compat(compat)
-    for pin in pins:
-        docker.verify_image(pin)
     with tempfile.TemporaryDirectory(prefix="plex-layout-", dir="/tmp") as work:
         scratch = Path(work)
         bundle = scratch / "bundle"
         shutil.copytree(integration.ROOT / "build" / "bundle", bundle, symlinks=True)
-        integration.require(
-            (bundle / "compat.tsv").read_bytes() == compat.read_bytes(),
-            "built bundle compatibility table differs from the repository",
-        )
+        pins = integration.read_current_compat(bundle / "compat.tsv")
+        for pin in pins:
+            docker.verify_image(pin)
         bundle_pin = integration.digest(bundle / "SHA256SUMS")
         mounts = create_fixtures(scratch)
         execution = "QEMU user-mode emulation" if qemu else "native Linux x86-64"

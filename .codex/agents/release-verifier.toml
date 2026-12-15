@@ -51,7 +51,7 @@ publication and deployment to the orchestrator.
    isolation before extracting.
 4. Verify `SHA256SUMS` from the archive and each expected bundle member.
    Check exact file names and executable modes against the runtime
-   contract. Compare `compat.tsv` to the tagged source and distinguish
+   contract. Compare `compat.tsv` to the tagged candidate and report. Distinguish
    the archive digest from the manifest digest.
 5. Verify the archive's GitHub artifact attestation against the expected
    publishing repository and workflow. Check that the attested subject
