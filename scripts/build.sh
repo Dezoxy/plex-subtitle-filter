@@ -23,7 +23,7 @@ fi
 builder=plex-subtitle-filter-builder:local
 repository=lscr.io/linuxserver/plex
 older_digest=sha256:e9a7eb6f771e25099d09a6f8fbdbcc6fe0a1366287236685f3256c2e9304d73f
-newer_digest=sha256:45555824a9d1559dea24d68a41fa2feed4dfccd584a87314530add33585451ea
+newer_digest=sha256:cccb24c602dffb1b157d6170827bfde7947823e9dffcb4e3a13736edc373c8a8
 newer_image="$repository@$newer_digest"
 
 compatibility_row() {

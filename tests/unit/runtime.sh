@@ -23,7 +23,7 @@ else
 fi
 pin=${pin%% *}
 image=lscr.io/linuxserver/plex@sha256:e9a7eb6f771e25099d09a6f8fbdbcc6fe0a1366287236685f3256c2e9304d73f
-newer=lscr.io/linuxserver/plex@sha256:45555824a9d1559dea24d68a41fa2feed4dfccd584a87314530add33585451ea
+newer=lscr.io/linuxserver/plex@sha256:cccb24c602dffb1b157d6170827bfde7947823e9dffcb4e3a13736edc373c8a8
 run() {
     docker_local run --rm --pull never --network none --platform linux/amd64 \
         --mount "type=bind,src=$bundle,dst=/opt/plex-subtitle-filter,readonly" \
