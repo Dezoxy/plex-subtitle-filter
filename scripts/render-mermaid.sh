@@ -43,7 +43,7 @@ fi
 # Rootless Docker maps the container's root to the caller. If `docker info`
 # cannot say, the caller's IDs stand, as before.
 container_user="$(id -u):$(id -g)"
-if docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q 'name=rootless'; then
+if docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep 'name=rootless' >/dev/null; then
   container_user="0:0"
 fi
 

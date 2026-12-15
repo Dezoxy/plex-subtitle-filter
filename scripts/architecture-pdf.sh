@@ -75,7 +75,7 @@ fi
 # Pandoc runs as you, so the PDF is yours; under rootless Docker that is the
 # container's root (see render-mermaid.sh).
 container_user="$(id -u):$(id -g)"
-if docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q 'name=rootless'; then
+if docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep 'name=rootless' >/dev/null; then
   container_user="0:0"
 fi
 docker run --rm --cap-drop ALL --security-opt no-new-privileges \
