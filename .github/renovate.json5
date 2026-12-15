@@ -1,0 +1,42 @@
+// Renovate proposes tooling updates through the Mend Renovate app.
+{
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  extends: ['config:recommended', 'helpers:pinGitHubActionDigests'],
+  semanticCommits: 'enabled',
+  timezone: 'Europe/Budapest',
+  schedule: ['* 0-5 * * 1'],
+  minimumReleaseAge: '7 days',
+  automerge: false,
+  // Plex digests enter runtime/compat.tsv after manual qualification.
+  ignoreDeps: ['lscr.io/linuxserver/plex'],
+  packageRules: [
+    {
+      matchPackageNames: ['structurizr/structurizr'],
+      prBodyNotes: [
+        'Check the matching `-playwright` tag and update the cache instructions in `docs/architecture/README.md` before merging.',
+      ],
+    },
+  ],
+  customManagers: [
+    {
+      description: 'Documentation images in the Makefile and shell defaults.',
+      customType: 'regex',
+      managerFilePatterns: ['/^(Makefile|scripts/(architecture-pdf|render-mermaid)\\.sh)$/'],
+      matchStrings: [
+        '(?<depName>structurizr/structurizr|pandoc/extra|minlag/mermaid-cli):(?<currentValue>[0-9][\\w.-]*\\w)',
+      ],
+      datasourceTemplate: 'docker',
+    },
+    {
+      description: 'Digest-pinned tool images passed to Docker by CI steps.',
+      customType: 'regex',
+      managerFilePatterns: ['/^\\.github/workflows/[^/]+\\.ya?ml$/'],
+      matchStrings: [
+        'STRUCTURIZR_IMAGE:[ \\t]+(?<depName>structurizr/structurizr):(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[a-f0-9]{64})',
+        'ACTIONLINT_IMAGE:[ \\t]+(?<depName>rhysd/actionlint):(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[a-f0-9]{64})',
+        'GITLEAKS_IMAGE:[ \\t]+(?<depName>ghcr\\.io/gitleaks/gitleaks):(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[a-f0-9]{64})',
+      ],
+      datasourceTemplate: 'docker',
+    },
+  ],
+}

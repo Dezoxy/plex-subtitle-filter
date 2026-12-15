@@ -119,3 +119,20 @@ Start with [AGENTS.md](AGENTS.md) and the [documentation index](docs/README.md).
 This independent project is licensed under [GPL-3.0-only](LICENSE).
 [Third-party tooling](.claude/UPSTREAM.md) retains its own notices.
 This project is unaffiliated with Plex and LinuxServer.io.
+
+### Pull requests
+
+Use a feature branch and open a pull request against `main`. Resolve
+review threads and wait for required checks before squash merging. Direct
+pushes to `main` are disabled, including for the owner.
+
+Run `make docs` and `make test` locally. For model changes, cache the
+[Structurizr image](docs/architecture/README.md#view-register) and run
+`make check`. The [CI workflow](.github/workflows/ci.yml) checks the build
+and runtime. Run the separate Plex inventory suite above when changing
+the filter or qualifying a new Plex build.
+
+[CodeQL](.github/workflows/codeql.yml) covers C, Python and GitHub Actions.
+[Renovate](.github/renovate.json5) proposes dependency updates through
+pull requests. Keep Plex compatibility changes manual and verify the
+scanner inventory before accepting a new image.

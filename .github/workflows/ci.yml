@@ -1,0 +1,111 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  docs-test:
+    name: Docs and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make docs
+      - run: make test
+
+  architecture:
+    name: Architecture model
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      STRUCTURIZR_IMAGE: structurizr/structurizr:2026.10.26@sha256:8aebde645a7cc8d3b9e1e774cd6d75a84ce45d74ae70eb783876182fe7db31a2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Cache the pinned Structurizr image
+        run: docker pull "$STRUCTURIZR_IMAGE"
+      - name: Validate and inspect the workspace
+        run: make check
+
+  workflow-lint:
+    name: Workflow lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      ACTIONLINT_IMAGE: rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check GitHub Actions workflows
+        run: |
+          docker pull "$ACTIONLINT_IMAGE"
+          docker run --rm --pull never --network none \
+            --volume "$PWD:/repo:ro" --workdir /repo "$ACTIONLINT_IMAGE" -color
+
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: shellcheck scripts/*.sh tests/unit/*.sh runtime/start runtime/scanner
+
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan the checked-out Git history
+        run: |
+          docker pull "$GITLEAKS_IMAGE"
+          docker run --rm --pull never --network none --user "$(id -u):$(id -g)" \
+            --volume "$PWD:/repo:ro" --workdir /repo "$GITLEAKS_IMAGE" \
+            git --log-opts=--all --redact --no-banner /repo
+
+  build-test:
+    name: Build and runtime tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Cache the supported Plex images by digest
+        run: |
+          while IFS=$'\t' read -r _version digest _checksums; do
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo '::error::Invalid Plex image digest in runtime/compat.tsv'
+              exit 1
+            fi
+            docker pull --platform linux/amd64 "lscr.io/linuxserver/plex@$digest"
+          done < runtime/compat.tsv
+      - name: Build the bundle and run C fixtures
+        run: ./scripts/build.sh
+      - name: Exercise the launcher on pinned Plex images
+        run: ./tests/unit/runtime.sh "$PWD/build/bundle"
