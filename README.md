@@ -27,8 +27,12 @@ for the scope, failure modes and alternatives.
 ## Build and validate
 
 Use local Docker with Linux amd64 support, Python 3.10 or later and FFmpeg
-with H.264 encoding. The builder downloads compiler and FFmpeg development
-packages. The two [pinned Plex images](runtime/compat.tsv) must be cached.
+with H.264 encoding. The [builder](scripts/builder.Dockerfile) compiles
+on Ubuntu 26.04 using FFmpeg development headers from Ubuntu 24.04.
+Plex loads its own libavformat 60 at runtime. Keep the header version
+aligned with that library when upgrading the compiler or base image.
+
+The two [pinned Plex images](runtime/compat.tsv) must be cached.
 This repository contains no Plex binaries or media.
 
 ```sh

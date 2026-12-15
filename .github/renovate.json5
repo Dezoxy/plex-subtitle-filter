@@ -11,10 +11,18 @@
   ignoreDeps: ['lscr.io/linuxserver/plex'],
   packageRules: [
     {
-      description: 'Refresh the Ubuntu 24.04 digest. The builder requires libavformat 60.',
+      description: 'Refresh the Ubuntu 24.04 digest for the libavformat 60 headers.',
       matchDatasources: ['docker'],
       matchPackageNames: ['ubuntu'],
+      matchCurrentValue: '/^24\\.04$/',
       allowedVersions: '/^24\\.04$/',
+    },
+    {
+      description: 'Refresh the Ubuntu 26.04 digest for the compiler stage.',
+      matchDatasources: ['docker'],
+      matchPackageNames: ['ubuntu'],
+      matchCurrentValue: '/^26\\.04$/',
+      allowedVersions: '/^26\\.04$/',
     },
     {
       matchPackageNames: ['structurizr/structurizr'],
