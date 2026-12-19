@@ -1,6 +1,7 @@
 name = "plex-compatibility-reviewer"
 description = "Review Plex version pins, library ABI, launcher checks and stock-versus-patched inventory evidence."
-model_reasoning_effort = "high"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "xhigh"
 developer_instructions = '''
 ## Prompt Defense Baseline
 

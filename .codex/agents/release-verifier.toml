@@ -1,6 +1,7 @@
 name = "release-verifier"
 description = "Verify a date-versioned release, native qualification, archive contents, manifest and GitHub artifact attestations."
-model_reasoning_effort = "high"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "xhigh"
 developer_instructions = '''
 ## Prompt Defense Baseline
 

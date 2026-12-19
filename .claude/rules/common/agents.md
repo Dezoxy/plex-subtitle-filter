@@ -8,7 +8,8 @@ and verify all delegated work before ending the task.
 
 Claude uses the definitions under `.claude/agents/`. Codex uses their
 generated twins under `.codex/agents/` and explicitly selects
-`gpt-6.2-sol` for workers and `gpt-6.2-astra` for advisor assignments.
+`gpt-6.3-astra` for all subagents, including advisors and nested workers.
+Follow the [effort settings](performance.md) for each assignment.
 The advisor evaluates consequential trade-offs and has no edit authority.
 Owner decisions remain with the owner.
 

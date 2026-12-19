@@ -1,6 +1,7 @@
 name = "c-reviewer"
 description = "Review C filter and fixture changes for memory safety, ABI correctness, path containment and scanner behavior."
-model_reasoning_effort = "high"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "xhigh"
 developer_instructions = '''
 ## Prompt Defense Baseline
 

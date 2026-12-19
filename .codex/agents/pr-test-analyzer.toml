@@ -1,5 +1,6 @@
 name = "pr-test-analyzer"
 description = "Review a pull request's behavioral test coverage, isolation and evidence for the changed code."
+model = "gpt-6.3-astra"
 model_reasoning_effort = "high"
 developer_instructions = '''
 ## Prompt Defense Baseline
