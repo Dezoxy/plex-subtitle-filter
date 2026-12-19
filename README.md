@@ -77,6 +77,7 @@ Only allow trusted writers to change the bundle and its parent directory.
 | `VERSION` | `docker` to keep the [image version](https://docs.linuxserver.io/images/docker-plex/) |
 | `PSF_BUNDLE_SHA256` | The trusted 64-character lowercase manifest digest |
 | `PSF_ROOT_PAIRS` | Optional list of input and resolved directory pairs |
+| `PSF_DEBUG` | Set to `1` for diagnostic messages about skipped inputs |
 
 ### Choose the library paths
 
@@ -97,6 +98,22 @@ or dot components. Reserve `=` and `;` for the mapping syntax. An empty
 or malformed setting disables filtering for the entire list. An unmatched
 path leaves embedded subtitles visible. Verify both sides with a canary
 after changing a mount or root pair.
+
+### Scanner diagnostics
+
+After successful stream discovery, the filter writes diagnostics to the
+scanner's standard error. Messages contain counts or fixed reasons and
+omit media paths. A malformed or empty root setting produces
+`warning=invalid_root_pairs` once per scanner process. Filtering stays
+disabled for the entire invalid list. A successful match that hides tracks
+reports `embedded_subtitles_hidden` with the count.
+
+Set `PSF_DEBUG=1` temporarily to see why an input was skipped. Other values
+leave skip messages off. Possible reasons include `skip=unmatched_path`
+for a valid mapping that did not match, `skip=invalid_path`,
+`skip=unresolved_path`, `skip=not_regular_file`, `skip=unsupported_format`
+and `skip=no_subtitles`. These messages describe scanner decisions. Use
+the inventory check below to verify what Plex recorded.
 
 ## Check the result
 

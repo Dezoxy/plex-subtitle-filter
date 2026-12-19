@@ -2,6 +2,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <limits.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,7 +62,9 @@ static int below_root(const char *path, const char *root, size_t length)
     return strncmp(path, root, length) == 0 && path[length] == '/';
 }
 
-static int matches_root_pair(const char *input, const char *resolved)
+enum root_match { INVALID_ROOT_PAIRS, UNMATCHED_PATH, MATCHED_PATH };
+
+static enum root_match match_root_pair(const char *input, const char *resolved)
 {
     const char *pair = getenv("PSF_ROOT_PAIRS");
     if (!pair) {
@@ -77,50 +80,83 @@ static int matches_root_pair(const char *input, const char *resolved)
         }
         const char *separator = memchr(pair, '=', (size_t)(end - pair));
         if (!separator) {
-            return 0;
+            return INVALID_ROOT_PAIRS;
         }
         const char *target = separator + 1;
         size_t source_length = (size_t)(separator - pair);
         size_t target_length = (size_t)(end - target);
         if (memchr(target, '=', target_length) || !clean_absolute_path(pair, source_length) ||
             !clean_absolute_path(target, target_length)) {
-            return 0;
+            return INVALID_ROOT_PAIRS;
         }
-        matched |= below_root(input, pair, source_length) && below_root(resolved, target, target_length);
+        matched |= resolved && below_root(input, pair, source_length) &&
+                   below_root(resolved, target, target_length);
         if (*end == '\0') {
-            return matched;
+            return matched ? MATCHED_PATH : UNMATCHED_PATH;
         }
         pair = end + 1;
     }
 }
 
+static int skip_media(const char *reason)
+{
+    const char *debug = getenv("PSF_DEBUG");
+    if (debug && strcmp(debug, "1") == 0) {
+        dprintf(STDERR_FILENO, "plex-subtitle-filter skip=%s\n", reason);
+    }
+    return 0;
+}
+
 static int eligible_media(const AVFormatContext *context)
 {
-    if (!context->url || !clean_absolute_path(context->url, strlen(context->url)) ||
-        !context->iformat || !context->iformat->name) {
+    const char *input = context->url;
+    int valid_path = input && clean_absolute_path(input, strlen(input));
+    const char *format = context->iformat ? context->iformat->name : NULL;
+    char path[PATH_MAX];
+    const char *resolved = valid_path && format ? realpath(input, path) : NULL;
+
+    // Validate the setting even when this particular file cannot be resolved.
+    enum root_match match = match_root_pair(input, resolved);
+    if (match == INVALID_ROOT_PAIRS) {
+        static atomic_flag warned = ATOMIC_FLAG_INIT;
+        if (!atomic_flag_test_and_set(&warned)) {
+            dprintf(STDERR_FILENO, "plex-subtitle-filter warning=invalid_root_pairs\n");
+        }
         return 0;
     }
-
-    char resolved[PATH_MAX];
-    if (!realpath(context->url, resolved) || !matches_root_pair(context->url, resolved)) {
-        return 0;
+    if (!valid_path) {
+        return skip_media("invalid_path");
+    }
+    if (!format) {
+        return skip_media("unsupported_format");
+    }
+    if (!resolved) {
+        return skip_media("unresolved_path");
+    }
+    if (match != MATCHED_PATH) {
+        return skip_media("unmatched_path");
     }
 
     const char *extension = strrchr(resolved, '.');
     if (!extension) {
-        return 0;
+        return skip_media("unsupported_format");
     }
-    const char *format = context->iformat->name;
     int matroska = strcmp(format, "matroska,webm") == 0 &&
                   (strcasecmp(extension, ".mkv") == 0 || strcasecmp(extension, ".webm") == 0);
     int mp4 = strcmp(format, "mov,mp4,m4a,3gp,3g2,mj2") == 0 &&
               (strcasecmp(extension, ".mp4") == 0 || strcasecmp(extension, ".mkv") == 0);
     if (!matroska && !mp4) {
-        return 0;
+        return skip_media("unsupported_format");
     }
 
     struct stat status;
-    return stat(resolved, &status) == 0 && S_ISREG(status.st_mode);
+    if (stat(resolved, &status) != 0) {
+        return skip_media("unresolved_path");
+    }
+    if (!S_ISREG(status.st_mode)) {
+        return skip_media("not_regular_file");
+    }
+    return 1;
 }
 
 int avformat_find_stream_info(AVFormatContext *context, AVDictionary **options)
@@ -147,6 +183,8 @@ int avformat_find_stream_info(AVFormatContext *context, AVDictionary **options)
     }
     if (hidden) {
         dprintf(STDERR_FILENO, "plex-subtitle-filter embedded_subtitles_hidden=%u\n", hidden);
+    } else {
+        skip_media("no_subtitles");
     }
     return result;
 }
