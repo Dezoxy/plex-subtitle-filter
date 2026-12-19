@@ -5,7 +5,7 @@ from subprocess import CompletedProcess
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from run import Lab, LabError, read_compat
+from run import FIXTURES, Lab, LabError, read_compat
 
 
 class CompatTest(unittest.TestCase):
@@ -40,6 +40,47 @@ class CompatTest(unittest.TestCase):
         return "\t".join(
             (version, "sha256:" + digest * 64, "e" * 64, "c" * 64, "d" * 64)
         )
+
+
+class FixtureTest(unittest.TestCase):
+    def test_multilingual_tracks_cover_text_bitmap_and_dispositions(self):
+        (fixture,) = (f for f in FIXTURES if "Multilingual" in f.stem)
+        codecs = [track.codec for track in fixture.subtitles]
+        self.assertEqual(codecs.count("subrip"), 10)
+        self.assertEqual(codecs.count("ass"), 9)
+        self.assertEqual(codecs[-1], "hdmv_pgs_subtitle")
+        dispositions = {track.disposition for track in fixture.subtitles}
+        self.assertEqual(dispositions, {"forced", "hearing_impaired", "0"})
+
+    def test_inventory_expectations_for_stock_and_filtered_scans(self):
+        english = (("en", "eng"),)
+        bilingual = (*english, ("hu", "hun"))
+        cases = {
+            "Matroska": ((1, 3), (2,), english),
+            "MPEG4": ((1,), (2,), english),
+            "Multilingual": ((1, 22), tuple(range(2, 22)), bilingual),
+            "Embedded Only": ((1, 3), (2,), ()),
+            "External Only": ((1, 2), (), english),
+        }
+        lab = Lab(None, Path("/tmp"), None, None)
+        self.assertEqual(len(FIXTURES), len(cases))
+        for name, (audio, embedded, sidecars) in cases.items():
+            (fixture,) = (f for f in FIXTURES if name in f.stem)
+            for filtered in (False, True):
+                with (
+                    self.subTest(name=name, filtered=filtered),
+                    patch.object(lab, "http", return_value="metadata"),
+                    patch("run.passed"),
+                    patch("run.check_inventory") as check,
+                ):
+                    lab.snapshot("test", fixture, 1, filtered=filtered)
+                    check.assert_called_once_with(
+                        "metadata",
+                        audio=audio,
+                        embedded=() if filtered else embedded,
+                        sidecars=sidecars,
+                        part_file=fixture.path,
+                    )
 
 
 EMPTY_SECTIONS = "<MediaContainer/>"

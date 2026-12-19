@@ -82,10 +82,10 @@ CASES = (
 
 
 def create_fixtures(scratch):
-    originals = integration.generate_fixtures(scratch)
+    originals = integration.generate_fixtures(scratch, integration.BASE_FIXTURES)
     by_container = {
         fixture.extension: originals / Path(fixture.path).name
-        for fixture in integration.FIXTURES
+        for fixture in integration.BASE_FIXTURES
     }
     tree = scratch / "tree"
     for mount in MOUNTS:

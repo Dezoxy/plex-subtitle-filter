@@ -22,6 +22,8 @@ from itertools import pairwise
 from pathlib import Path
 from urllib.parse import urlencode
 
+from pgs import pgs_sample
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from check_inventory import InventoryError, check_inventory
@@ -181,32 +183,126 @@ def bind(path, target):
 
 
 @dataclass(frozen=True)
+class Subtitle:
+    codec: str
+    language: str
+    disposition: str = "0"
+
+
+PGS = "hdmv_pgs_subtitle"
+ENGLISH_SRT = (("en", "eng"),)
+FORCED_SRT = Subtitle("subrip", "eng", "forced")
+MULTILINGUAL = (
+    FORCED_SRT,
+    Subtitle("ass", "eng", "hearing_impaired"),
+    *(
+        Subtitle(codec, language)
+        for language in ("hun", "deu", "spa", "fra", "ita", "jpn", "pol", "por")
+        for codec in ("subrip", "ass")
+    ),
+    Subtitle("subrip", "swe"),
+    Subtitle(PGS, "swe"),
+)
+
+
+@dataclass(frozen=True)
 class Fixture:
     stem: str
     extension: str
     audio: tuple[int, ...]
+    subtitles: tuple[Subtitle, ...] = (FORCED_SRT,)
+    sidecars: tuple[tuple[str, str], ...] = ENGLISH_SRT
 
     @property
     def path(self):
         return f"/media/{self.stem}.{self.extension}"
 
+    @property
+    def embedded(self):
+        # The second audio stream follows all embedded subtitles.
+        return tuple(range(2, 2 + len(self.subtitles)))
 
-FIXTURES = (
+
+BASE_FIXTURES = (
     Fixture("Subtitle Canary Matroska (2025)", "mkv", (1, 3)),
-    Fixture("Subtitle Canary MPEG4 (2025)", "mp4", (1,)),
+    Fixture(
+        "Subtitle Canary MPEG4 (2025)",
+        "mp4",
+        (1,),
+        (Subtitle("mov_text", "eng", "forced"),),
+    ),
+)
+FIXTURES = (
+    *BASE_FIXTURES,
+    Fixture(
+        "Subtitle Canary Multilingual (2025)",
+        "mkv",
+        (1, 22),
+        MULTILINGUAL,
+        (*ENGLISH_SRT, ("hu", "hun")),
+    ),
+    Fixture("Subtitle Canary Embedded Only (2025)", "mkv", (1, 3), sidecars=()),
+    Fixture("Subtitle Canary External Only (2025)", "mkv", (1, 2), subtitles=()),
 )
 
 
-def generate_fixtures(scratch):
+def verify_fixture(output, fixture):
+    result = command(
+        ["ffprobe", "-v", "error", "-count_packets", "-show_streams", "-of", "json", output]
+    )
+    require(result.returncode == 0, f"ffprobe failed for {fixture.stem}")
+    streams = json.loads(result.stdout)["streams"]
+    expected = [(0, "video")]
+    expected.extend((index, "audio") for index in fixture.audio)
+    expected.extend((index, "subtitle") for index in fixture.embedded)
+    require(
+        [(stream["index"], stream["codec_type"]) for stream in streams]
+        == sorted(expected),
+        f"generated stream order differs for {fixture.stem}",
+    )
+    for index, subtitle in zip(fixture.embedded, fixture.subtitles):
+        stream = streams[index]
+        require(
+            stream["codec_name"] == subtitle.codec
+            and int(stream.get("nb_read_packets", 0)) > 0
+            and stream["tags"]["language"] == subtitle.language
+            and all(
+                stream["disposition"][flag] == int(subtitle.disposition == flag)
+                for flag in ("forced", "hearing_impaired")
+            ),
+            f"unexpected subtitle at index {index} for {fixture.stem}",
+        )
+
+
+def generate_fixtures(scratch, fixtures=FIXTURES):
     media = scratch / "media"
     media.mkdir()
     media.chmod(0o755)
     embedded = scratch / "embedded.srt"
     embedded.write_text(CUE)
-    for fixture in FIXTURES:
+    bitmap = scratch / "embedded.sup"
+    bitmap.write_bytes(pgs_sample())
+    for fixture in fixtures:
         output = media / Path(fixture.path).name
-        extra_audio = ["-map", "3:a"] if fixture.extension == "mkv" else []
-        subtitle_codec = "srt" if fixture.extension == "mkv" else "mov_text"
+        extra_audio = ["-map", "3:a"] if len(fixture.audio) > 1 else []
+        bitmap_input = []
+        options = []
+        for number, subtitle in enumerate(fixture.subtitles):
+            is_bitmap = subtitle.codec == PGS
+            if is_bitmap:
+                bitmap_input = ["-f", "sup", "-i", bitmap]
+            options.extend(
+                [
+                    "-map",
+                    "4:s" if is_bitmap else "2:s",
+                    f"-c:s:{number}",
+                    "copy" if is_bitmap else subtitle.codec,
+                    f"-metadata:s:s:{number}",
+                    f"language={subtitle.language}",
+                    f"-disposition:s:{number}",
+                    subtitle.disposition,
+                ]
+            )
         result = command(
             [
                 "ffmpeg",
@@ -228,12 +324,12 @@ def generate_fixtures(scratch):
                 "lavfi",
                 "-i",
                 "sine=frequency=680:sample_rate=48000:duration=6",
+                *bitmap_input,
                 "-map",
                 "0:v",
                 "-map",
                 "1:a",
-                "-map",
-                "2:s",
+                *options,
                 *extra_audio,
                 "-c:v",
                 "libx264",
@@ -241,39 +337,18 @@ def generate_fixtures(scratch):
                 "yuv420p",
                 "-c:a",
                 "aac",
-                "-c:s",
-                subtitle_codec,
-                "-metadata:s:s:0",
-                "language=eng",
-                "-disposition:s:0",
-                "forced",
+                "-metadata",
+                f"comment={fixture.stem}",
                 output,
             ]
         )
-        require(
-            result.returncode == 0,
-            f"ffmpeg could not generate the {fixture.extension} canary",
-        )
+        require(result.returncode == 0, f"ffmpeg could not generate {fixture.stem}")
         output.chmod(0o644)
-        sidecar = output.with_suffix(".en.srt")
-        sidecar.write_text(CUE.replace("canary subtitle", "canary sidecar"))
-        sidecar.chmod(0o644)
-        result = command(
-            ["ffprobe", "-v", "error", "-show_streams", "-of", "json", output]
-        )
-        require(
-            result.returncode == 0, "ffprobe could not inspect the generated canary"
-        )
-        streams = json.loads(result.stdout)["streams"]
-        expected = ["video", "audio", "subtitle"] + ["audio"] * (len(fixture.audio) - 1)
-        require(
-            [(stream["index"], stream["codec_type"]) for stream in streams]
-            == list(enumerate(expected)),
-            "generated canary stream order differs",
-        )
-        require(
-            streams[2]["disposition"]["forced"] == 1, "generated subtitle is not forced"
-        )
+        for suffix, _ in fixture.sidecars:
+            sidecar = output.with_suffix(f".{suffix}.srt")
+            sidecar.write_text(CUE.replace("canary subtitle", f"{suffix} sidecar"))
+            sidecar.chmod(0o644)
+        verify_fixture(output, fixture)
     passed("generated synthetic MKV and MP4 canaries verified with ffprobe")
     return media
 
@@ -527,18 +602,26 @@ class Lab:
         return None
 
     def snapshot(self, stage, fixture, item, *, filtered):
-        embedded = () if filtered else (2,)
+        embedded = () if filtered else fixture.embedded
+        label = fixture.extension if fixture in BASE_FIXTURES else fixture.stem
 
         def matches():
             metadata = self.http(f"/library/metadata/{item}")
             check_inventory(
-                metadata, audio=fixture.audio, embedded=embedded, part_file=fixture.path
+                metadata,
+                audio=fixture.audio,
+                embedded=embedded,
+                sidecars=fixture.sidecars,
+                part_file=fixture.path,
             )
             return True
 
-        wait_for(f"{stage} {fixture.extension} inventory", matches)
+        wait_for(f"{stage} {label} inventory", matches)
+        sidecars = [suffix for suffix, _ in fixture.sidecars]
+        evidence = "English SRT=1" if sidecars == ["en"] else f"SRT={sidecars}"
         passed(
-            f"{stage} {fixture.extension} video=[0] audio={list(fixture.audio)} embedded={list(embedded)} English SRT=1"
+            f"{stage} {label} video=[0] audio={list(fixture.audio)} "
+            f"embedded={list(embedded)} {evidence}"
         )
 
     def sqlite(self, query):
@@ -678,7 +761,7 @@ def main_run(docker, scratch, media, pin, qemu, bundle, bundle_pin):
         for fixture, item in zip(FIXTURES, items):
             require(
                 lab.deep_analysis(item) == "|0",
-                f"fresh {fixture.extension} lacks the expected pre-Butler analysis state",
+                f"fresh {fixture.stem} lacks the expected pre-Butler analysis state",
             )
         try:
             lab.http("/butler/DeepMediaAnalysis", "POST")
@@ -693,7 +776,7 @@ def main_run(docker, scratch, media, pin, qemu, bundle, bundle_pin):
                 )
 
             wait_for(
-                f"Plex recording Butler deep analysis for {fixture.extension}",
+                f"Plex recording Butler deep analysis for {fixture.stem}",
                 deep_analysis_complete,
             )
             lab.snapshot(

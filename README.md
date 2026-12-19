@@ -109,7 +109,9 @@ python3 scripts/check_inventory.py --part '/media/Canary (2025).mkv' < canary.xm
 
 The default check requires video at index 0, audio at 1 and 3, an English
 external SRT matching the filename and no embedded subtitles. A mismatch
-returns a nonzero exit code. This is a manual or automated test command.
+returns a nonzero exit code. The checker accepts MKV, MP4 and WebM suffixes
+in any letter case. The expected part path still has to match exactly.
+This is a manual or automated test command.
 There is no background monitor.
 
 An unsupported Plex build or a bad bundle can prevent startup. Keep a
