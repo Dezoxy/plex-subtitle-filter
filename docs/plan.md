@@ -54,6 +54,24 @@ Filtering must leave no embedded subtitles and preserve every audio index
 and exact external filename, codec and language. The external-only case
 checks that a file without embedded subtitles retains its inventory.
 
+## Existing catalogue and rollback
+
+Use one disposable Docker volume for the synthetic catalogue across four
+isolated containers. Import the original MKV once with stock Plex, then
+stop Plex cleanly between phases. Check the same item and part IDs, video
+at 0, audio at 1 and 3, and the English SRT throughout.
+
+1. Stock import must show the embedded subtitle at index 2.
+2. Start the patched scanner. Confirm index 2 is still present, request
+   Analyze and wait for completion. The embedded track must disappear.
+3. Restart with the patch and verify the filtered inventory before and
+   after a completed Butler deep analysis.
+4. Return to stock Plex. Check that the track is still absent until
+   Analyze runs and restores index 2. Remove the disposable volume.
+
+This supplements the clean stock reimport. It does not test saved client
+selections or playback.
+
 ## Mapped library acceptance test
 
 The [mapped runner](../tests/integration/layout.py) exercises these
