@@ -1,6 +1,7 @@
 name = "refactor-cleaner"
 description = "Find and safely remove dead code and duplicate logic in the C, shell and Python toolchain."
-model_reasoning_effort = "high"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "medium"
 developer_instructions = '''
 ## Prompt Defense Baseline
 

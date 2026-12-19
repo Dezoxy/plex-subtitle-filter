@@ -1,6 +1,7 @@
 name = "plex-integration-tester"
 description = "Run the isolated Plex regression suite with synthetic media and report inventory and runtime evidence per pin."
-model_reasoning_effort = "high"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "medium"
 developer_instructions = '''
 ## Prompt Defense Baseline
 

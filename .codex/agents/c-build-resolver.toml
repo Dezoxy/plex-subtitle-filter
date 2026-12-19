@@ -1,6 +1,7 @@
 name = "c-build-resolver"
 description = "Diagnose and minimally fix C compiler, linker and shared-library build failures in the local builder."
-model_reasoning_effort = "high"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "medium"
 developer_instructions = '''
 ## Prompt Defense Baseline
 

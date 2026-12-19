@@ -58,10 +58,27 @@ class CodexAgents(unittest.TestCase):
         self.assertEqual(self.gen.main([]), 0)
         text = self.twin("alpha").read_text(encoding="utf-8")
         self.assertIn('name = "alpha"', text)
+        self.assertIn('model = "gpt-6.3-astra"', text)
         self.assertIn('model_reasoning_effort = "high"', text)
         self.assertIn("You review alpha things.", text)
         self.assertIn("Prompt Defense Baseline", text)
         self.assertTrue(self.twin("beta").exists())
+
+    def test_reasoning_effort_by_agent(self):
+        expected_efforts = {
+            "c-build-resolver": "medium",
+            "plex-integration-tester": "medium",
+            "refactor-cleaner": "medium",
+            "c-reviewer": "xhigh",
+            "security-reviewer": "xhigh",
+            "plex-compatibility-reviewer": "xhigh",
+            "release-verifier": "xhigh",
+            "implementer": "high",
+        }
+        for name, effort in expected_efforts.items():
+            with self.subTest(name=name):
+                _, text = self.gen.render(self.agent(name))
+                self.assertIn(f'model_reasoning_effort = "{effort}"', text)
 
     def test_a_quote_in_the_description_is_escaped(self):
         self.agent("alpha")
