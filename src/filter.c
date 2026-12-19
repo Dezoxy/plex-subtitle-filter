@@ -107,13 +107,28 @@ static int skip_media(const char *reason)
     return 0;
 }
 
-static int eligible_media(const AVFormatContext *context)
+static unsigned int first_subtitle(const AVFormatContext *context)
+{
+    for (unsigned int slot = 0; slot < context->nb_streams; slot++) {
+        if (context->streams[slot]->codecpar->codec_type == AVMEDIA_TYPE_SUBTITLE) {
+            return slot;
+        }
+    }
+    return context->nb_streams;
+}
+
+static int eligible_media(const AVFormatContext *context, unsigned int *first)
 {
     const char *input = context->url;
     int valid_path = input && clean_absolute_path(input, strlen(input));
     const char *format = context->iformat ? context->iformat->name : NULL;
+    int matroska = format && strcmp(format, "matroska,webm") == 0;
+    int mp4 = format && strcmp(format, "mov,mp4,m4a,3gp,3g2,mj2") == 0;
+
+    // Avoid media lookups unless discovery found a track we might hide.
+    *first = valid_path && (matroska || mp4) ? first_subtitle(context) : context->nb_streams;
     char path[PATH_MAX];
-    const char *resolved = valid_path && format ? realpath(input, path) : NULL;
+    const char *resolved = *first < context->nb_streams ? realpath(input, path) : NULL;
 
     // Validate the setting even when this particular file cannot be resolved.
     enum root_match match = match_root_pair(input, resolved);
@@ -127,8 +142,11 @@ static int eligible_media(const AVFormatContext *context)
     if (!valid_path) {
         return skip_media("invalid_path");
     }
-    if (!format) {
+    if (!matroska && !mp4) {
         return skip_media("unsupported_format");
+    }
+    if (*first == context->nb_streams) {
+        return skip_media("no_subtitles");
     }
     if (!resolved) {
         return skip_media("unresolved_path");
@@ -138,14 +156,8 @@ static int eligible_media(const AVFormatContext *context)
     }
 
     const char *extension = strrchr(resolved, '.');
-    if (!extension) {
-        return skip_media("unsupported_format");
-    }
-    int matroska = strcmp(format, "matroska,webm") == 0 &&
-                  (strcasecmp(extension, ".mkv") == 0 || strcasecmp(extension, ".webm") == 0);
-    int mp4 = strcmp(format, "mov,mp4,m4a,3gp,3g2,mj2") == 0 &&
-              (strcasecmp(extension, ".mp4") == 0 || strcasecmp(extension, ".mkv") == 0);
-    if (!matroska && !mp4) {
+    if (!extension || (strcasecmp(extension, ".mkv") != 0 &&
+                       strcasecmp(extension, matroska ? ".webm" : ".mp4") != 0)) {
         return skip_media("unsupported_format");
     }
 
@@ -168,12 +180,13 @@ int avformat_find_stream_info(AVFormatContext *context, AVDictionary **options)
     }
 
     int result = discover(context, options);
-    if (result < 0 || !scanner_analysis() || !eligible_media(context)) {
+    unsigned int first;
+    if (result < 0 || !scanner_analysis() || !eligible_media(context, &first)) {
         return result;
     }
 
     unsigned int hidden = 0;
-    for (unsigned int slot = 0; slot < context->nb_streams; slot++) {
+    for (unsigned int slot = first; slot < context->nb_streams; slot++) {
         AVCodecParameters *parameters = context->streams[slot]->codecpar;
         if (parameters->codec_type == AVMEDIA_TYPE_SUBTITLE) {
             // Preserve absolute stream indices and every field except the media type.
@@ -181,10 +194,6 @@ int avformat_find_stream_info(AVFormatContext *context, AVDictionary **options)
             hidden++;
         }
     }
-    if (hidden) {
-        dprintf(STDERR_FILENO, "plex-subtitle-filter embedded_subtitles_hidden=%u\n", hidden);
-    } else {
-        skip_media("no_subtitles");
-    }
+    dprintf(STDERR_FILENO, "plex-subtitle-filter embedded_subtitles_hidden=%u\n", hidden);
     return result;
 }

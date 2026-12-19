@@ -112,8 +112,10 @@ Set `PSF_DEBUG=1` temporarily to see why an input was skipped. Other values
 leave skip messages off. Possible reasons include `skip=unmatched_path`
 for a valid mapping that did not match, `skip=invalid_path`,
 `skip=unresolved_path`, `skip=not_regular_file`, `skip=unsupported_format`
-and `skip=no_subtitles`. These messages describe scanner decisions. Use
-the inventory check below to verify what Plex recorded.
+and `skip=no_subtitles`. Unsupported formats and files without subtitles
+skip path resolution, so these reasons can appear even when the path
+would not resolve. An invalid root list still takes priority. Use the
+inventory check below to verify what Plex recorded.
 
 ## Check the result
 
