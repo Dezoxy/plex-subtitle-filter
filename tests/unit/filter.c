@@ -4,13 +4,14 @@
 
 #include <libavformat/avformat.h>
 
+static enum AVMediaType input_type = AVMEDIA_TYPE_SUBTITLE;
 static int discovery_result;
 static unsigned int discovery_calls;
 
 static int original_discovery(AVFormatContext *context, AVDictionary **options)
 {
     (void)options;
-    assert(context->streams[1]->codecpar->codec_type == AVMEDIA_TYPE_SUBTITLE);
+    assert(context->streams[1]->codecpar->codec_type == input_type);
     discovery_calls++;
     return discovery_result;
 }
@@ -20,7 +21,12 @@ extern int (*test_discovery)(AVFormatContext *, AVDictionary **);
 
 int main(int argc, char **argv)
 {
-    assert(argc == 6);
+    assert(argc == 6 || argc == 7);
+    int repeat = argc == 7 && strcmp(argv[6], "repeat") == 0;
+    if (argc == 7 && !repeat) {
+        assert(strcmp(argv[6], "no-subtitles") == 0);
+        input_type = AVMEDIA_TYPE_DATA;
+    }
     const AVInputFormat format = {.name = argv[1]};
     const int filter_expected = atoi(argv[4]);
     const char *opt_in = argv[5];
@@ -33,10 +39,10 @@ int main(int argc, char **argv)
     }
 
     AVCodecParameters video = {.codec_type = AVMEDIA_TYPE_VIDEO, .codec_id = AV_CODEC_ID_H264};
-    AVCodecParameters subtitle = {.codec_type = AVMEDIA_TYPE_SUBTITLE, .codec_id = AV_CODEC_ID_ASS};
+    AVCodecParameters subtitle = {.codec_type = input_type, .codec_id = AV_CODEC_ID_ASS};
     AVCodecParameters audio = {.codec_type = AVMEDIA_TYPE_AUDIO, .codec_id = AV_CODEC_ID_AAC};
     AVCodecParameters attachment = {.codec_type = AVMEDIA_TYPE_ATTACHMENT, .codec_id = AV_CODEC_ID_TTF};
-    AVCodecParameters second_subtitle = {.codec_type = AVMEDIA_TYPE_SUBTITLE, .codec_id = AV_CODEC_ID_MOV_TEXT};
+    AVCodecParameters second_subtitle = {.codec_type = input_type, .codec_id = AV_CODEC_ID_MOV_TEXT};
     AVStream streams[] = {
         {.index = 0, .codecpar = &video},
         {.index = 1, .codecpar = &subtitle},
@@ -56,6 +62,10 @@ int main(int argc, char **argv)
 
     assert(avformat_find_stream_info(&context, NULL) == discovery_result);
     assert(discovery_calls == 1);
+    if (repeat) {
+        assert(avformat_find_stream_info(&context, NULL) == discovery_result);
+        assert(discovery_calls == 2);
+    }
     assert(context.nb_streams == 5 && context.streams == stream_list);
     for (unsigned int i = 0; i < context.nb_streams; i++) {
         assert(stream_list[i] == &streams[i] && streams[i].index == (int)i);
@@ -64,7 +74,7 @@ int main(int argc, char **argv)
     assert(streams[2].codecpar == &audio && streams[3].codecpar == &attachment);
     assert(streams[4].codecpar == &second_subtitle);
 
-    const enum AVMediaType expected_subtitle = filter_expected ? AVMEDIA_TYPE_DATA : AVMEDIA_TYPE_SUBTITLE;
+    const enum AVMediaType expected_subtitle = filter_expected ? AVMEDIA_TYPE_DATA : input_type;
     assert(video.codec_type == AVMEDIA_TYPE_VIDEO && video.codec_id == AV_CODEC_ID_H264);
     assert(audio.codec_type == AVMEDIA_TYPE_AUDIO && audio.codec_id == AV_CODEC_ID_AAC);
     assert(attachment.codec_type == AVMEDIA_TYPE_ATTACHMENT && attachment.codec_id == AV_CODEC_ID_TTF);

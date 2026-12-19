@@ -17,7 +17,7 @@ other="$plex/Other Scanner"
 filter=${1:?pass the built filter path}
 matroska=matroska,webm
 mp4=mov,mp4,m4a,3gp,3g2,mj2
-unset PSF_ROOT_PAIRS
+unset PSF_ROOT_PAIRS PSF_DEBUG
 
 mkdir -p "$plex" /media
 gcc -Wall -Wextra -Werror -fPIC -shared -o "$scratch/libtest_passthrough.so" /work/tests/unit/passthrough.c
@@ -36,7 +36,23 @@ mkdir /media/directory.mkv
 run() {
     executable=$1
     shift
-    LD_PRELOAD="$filter" "$executable" "$@"
+    if ! LD_PRELOAD="$filter" "$executable" "$@" 2>"$scratch/stderr"; then
+        cat "$scratch/stderr" >&2
+        exit 1
+    fi
+
+    expected=${diagnostic:-}
+    if [ "$4" = 1 ]; then
+        expected='embedded_subtitles_hidden=2'
+    fi
+    if [ -n "$expected" ]; then
+        expected="plex-subtitle-filter $expected"
+    fi
+    if [ "$(cat "$scratch/stderr")" != "$expected" ]; then
+        printf 'Expected stderr "%s", got:\n' "$expected" >&2
+        cat "$scratch/stderr" >&2
+        exit 1
+    fi
 }
 
 run "$scanner" "$matroska" /media/test.mkv 0 1 1
@@ -83,6 +99,7 @@ PSF_ROOT_PAIRS="$roots" run "$scanner" "$matroska" /media/library-extra/film.mkv
 PSF_ROOT_PAIRS="$roots" run "$scanner" "$matroska" /media/library/../library/film.mkv 0 0 1
 PSF_ROOT_PAIRS="$roots" run "$scanner" "$matroska" /media/library/./film.mkv 0 0 1
 PSF_ROOT_PAIRS="$roots" run "$scanner" "$matroska" /media/library//film.mkv 0 0 1
+diagnostic=warning=invalid_root_pairs
 PSF_ROOT_PAIRS='' run "$scanner" "$matroska" /media/test.mkv 0 0 1
 
 for malformed in '/media/bad' '/media/bad=' '=/media/bad' '/=/media/bad' '/media/bad=/' \
@@ -91,4 +108,26 @@ for malformed in '/media/bad' '/media/bad=' '=/media/bad' '/=/media/bad' '/media
     PSF_ROOT_PAIRS="$roots;$malformed" run "$scanner" "$matroska" /media/library/film.mkv 0 0 1
 done
 
-printf '%s\n' '41 filter scenarios passed (return values, stream metadata, activation, format, paths, and external subtitles)'
+PSF_ROOT_PAIRS=malformed run "$scanner" "$matroska" /media/test.mkv 0 0 1 repeat
+PSF_ROOT_PAIRS=malformed run "$scanner" "$matroska" /media/nonexistent.mkv 0 0 1
+diagnostic=
+run "$scanner" "$matroska" /media/test.mkv 0 0 1 no-subtitles
+PSF_DEBUG=true run "$scanner" srt /media/test.mkv 0 0 1
+export PSF_DEBUG=1
+PSF_ROOT_PAIRS=malformed run "$other" "$matroska" /media/test.mkv 0 0 1
+PSF_ROOT_PAIRS=malformed run "$scanner" "$matroska" /media/test.mkv 0 0 unset
+PSF_ROOT_PAIRS=malformed run "$scanner" "$matroska" /media/test.mkv -5 0 1
+run "$scanner" "$matroska" /media/test.mkv 0 1 1
+diagnostic=warning=invalid_root_pairs PSF_ROOT_PAIRS=malformed \
+    run "$scanner" "$matroska" /media/test.mkv 0 0 1 repeat
+diagnostic=skip=unsupported_format run "$scanner" srt /media/test.mkv 0 0 1
+diagnostic=skip=unsupported_format run "$scanner" "$mp4" /media/test.mov 0 0 1
+diagnostic=skip=unmatched_path PSF_ROOT_PAIRS="$roots" \
+    run "$scanner" "$matroska" /media/library/wrong-pair.mkv 0 0 1
+diagnostic=skip=unmatched_path run "$scanner" "$matroska" "$scratch/inside.mkv" 0 0 1
+diagnostic=skip=invalid_path run "$scanner" "$matroska" /media/./test.mkv 0 0 1
+diagnostic=skip=unresolved_path run "$scanner" "$matroska" /media/nonexistent.mkv 0 0 1
+diagnostic=skip=not_regular_file run "$scanner" "$matroska" /media/directory.mkv 0 0 1
+diagnostic=skip=no_subtitles run "$scanner" "$matroska" /media/test.mkv 0 0 1 no-subtitles
+
+printf '%s\n' 'Filter scenarios passed (return values, streams, activation, format, paths, sidecars and diagnostics)'
