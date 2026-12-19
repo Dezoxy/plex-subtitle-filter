@@ -2,10 +2,17 @@ import tempfile
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
 
-from run import FIXTURES, Lab, LabError, read_compat
+from run import (
+    FIXTURES,
+    Lab,
+    LabError,
+    disposable_catalogue,
+    exercise_migration,
+    read_compat,
+)
 
 
 class CompatTest(unittest.TestCase):
@@ -185,3 +192,104 @@ class LibraryCreationTest(unittest.TestCase):
         with self.assertRaisesRegex(LabError, "unexpected library type or location"):
             self.lab.import_media()
         self.assertEqual(self.responses, [])
+
+
+class MigrationTest(unittest.TestCase):
+    def setUp(self):
+        self.lab = Lab(None, Path("/tmp"), None, None)
+
+    def test_only_migration_replaces_config_tmpfs(self):
+        self.assertIn("/config:rw,mode=1777", self.lab.run_args())
+        catalogue = "a" * 64
+        args = self.lab.run_args(catalogue=catalogue)
+        self.assertNotIn("/config:rw,mode=1777", args)
+        self.assertIn(
+            f"type=volume,source={catalogue},target=/config,volume-nocopy", args
+        )
+        self.assertIn("/transcode:rw,mode=1777", args)
+        self.assertEqual(args[args.index("--network") + 1], "none")
+
+    def test_refuses_a_replaced_or_unidentified_item_or_part(self):
+        xml = (
+            '<MediaContainer><Video ratingKey="7"><Media><Part id="11"/>'
+            "</Media></Video></MediaContainer>"
+        )
+        self.lab.snapshot = Mock(return_value=xml)
+        self.assertEqual(self.lab.catalogue_snapshot("import", 7, filtered=False), "11")
+        for changed in (
+            xml.replace('ratingKey="7"', 'ratingKey="8"'),
+            xml.replace('id="11"', 'id="12"'),
+            xml.replace('id="11"', ""),
+        ):
+            self.lab.snapshot.return_value = changed
+            with self.subTest(xml=changed), self.assertRaises(LabError):
+                self.lab.catalogue_snapshot("Analyze", 7, filtered=True, part_id="11")
+
+    def test_forced_stop_fails_before_catalogue_reuse(self):
+        self.lab.docker = Mock()
+        self.lab.cid = "b" * 64
+        self.lab.docker.run.return_value.stdout = "exited 137 false"
+        with self.assertRaisesRegex(LabError, "shutdown"):
+            self.lab.stop()
+
+    def test_catalogue_removed_after_lab_failure(self):
+        docker = Mock()
+        volume = "c" * 64
+        docker.run.return_value.stdout = volume + "\n"
+        with self.assertRaisesRegex(LabError, "failed"):
+            with disposable_catalogue(docker) as name:
+                self.assertEqual(name, volume)
+                raise LabError("failed")
+        docker.run.assert_called_with("volume", "rm", volume)
+
+    def test_unknown_volume_is_never_mounted_or_removed(self):
+        docker = Mock()
+        docker.run.return_value.stdout = "other"
+        with self.assertRaises(LabError), disposable_catalogue(docker):
+            self.fail("unexpected volume accepted")
+        self.assertEqual(docker.run.call_count, 1)
+
+    def test_only_stock_import_creates_library_and_all_phases_share_one_volume(self):
+        docker = Mock()
+        volume = "d" * 64
+        docker.run.return_value.stdout = volume
+        labs = [Mock(spec=Lab) for _ in range(4)]
+        stock, filtered, restarted, rollback = labs
+        stock.find_item.return_value = 7
+        stock.catalogue_snapshot.return_value = "11"
+        restarted.deep_analysis.side_effect = ["|0", "1|23"]
+        with (
+            tempfile.TemporaryDirectory() as work,
+            patch("run.Lab", side_effect=labs),
+            patch("run.passed"),
+        ):
+            scratch = Path(work)
+            video = scratch / Path(FIXTURES[0].path).name
+            video.touch()
+            video.with_suffix(".en.srt").touch()
+            bundle = scratch / "bundle"
+            exercise_migration(docker, scratch, scratch, None, None, bundle, "pin")
+        stock.import_media.assert_called_once()
+        for lab in labs:
+            installed = lab in (filtered, restarted)
+            expected = (bundle, "pin") if installed else (None, None)
+            lab.start.assert_called_once_with(
+                scratch / "migration", *expected, catalogue=volume
+            )
+            lab.stop.assert_called_once()
+            lab.close.assert_called_once()
+        for lab in labs[1:]:
+            lab.import_media.assert_not_called()
+            for snapshot in lab.catalogue_snapshot.call_args_list:
+                self.assertEqual(snapshot.args[1], 7)
+                self.assertEqual(snapshot.kwargs["part_id"], "11")
+        filtered.explicit_analysis.assert_called_once_with(7)
+        rollback.explicit_analysis.assert_called_once_with(7)
+        restarted.http.assert_called_once_with("/butler/DeepMediaAnalysis", "POST")
+        states = [
+            call.kwargs["filtered"]
+            for lab in labs
+            for call in lab.catalogue_snapshot.call_args_list
+        ]
+        self.assertEqual(states, [False, False, True, True, True, True, False])
+        docker.run.assert_called_with("volume", "rm", volume)

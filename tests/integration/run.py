@@ -375,7 +375,13 @@ class Lab:
         self.cid_file = scratch / (uuid.uuid4().hex + ".cid")
         self.cid = None
 
-    def run_args(self, bundle=None, bundle_pin=None, *, remove=True):
+    def run_args(self, bundle=None, bundle_pin=None, *, remove=True, catalogue=None):
+        config = ["--tmpfs", "/config:rw,mode=1777"]
+        if catalogue is not None:
+            config = [
+                "--mount",
+                f"type=volume,source={catalogue},target=/config,volume-nocopy",
+            ]
         args = [
             "run",
             "--pull",
@@ -395,8 +401,7 @@ class Lab:
             "linux/amd64",
             "--entrypoint",
             "/bin/bash",
-            "--tmpfs",
-            "/config:rw,mode=1777",
+            *config,
             "--tmpfs",
             "/transcode:rw,mode=1777",
             "--tmpfs",
@@ -423,7 +428,7 @@ class Lab:
             args += bind(bundle, MOUNT) + ["--env", f"PSF_BUNDLE_SHA256={bundle_pin}"]
         return args
 
-    def start(self, media, bundle, bundle_pin):
+    def start(self, media, bundle, bundle_pin, *, catalogue=None):
         server = [QEMU, "./Plex Media Server"] if self.qemu else ["./Plex Media Server"]
         script = 'mkdir -p /run/plex-temp && exec "$@"'
         if bundle is not None:
@@ -431,7 +436,7 @@ class Lab:
         elif self.qemu:
             script = STOCK_QEMU + script
         result = self.docker.run(
-            *self.run_args(bundle, bundle_pin, remove=False),
+            *self.run_args(bundle, bundle_pin, remove=False, catalogue=catalogue),
             *bind(media, "/media"),
             "--detach",
             self.pin.image,
@@ -447,6 +452,18 @@ class Lab:
             version == self.pin.version,
             "Plex identity differs from compatibility table",
         )
+
+    def stop(self):
+        self.docker.run(
+            "stop", "--signal", "SIGTERM", "--timeout", "45", self.cid, timeout=60
+        )
+        status = self.docker.run(
+            "inspect",
+            "--format",
+            "{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}",
+            self.cid,
+        ).stdout.strip()
+        require(status == "exited 0 false", f"unclean Plex shutdown ({status})")
 
     def close(self):
         if not self.cid_file.exists():
@@ -614,15 +631,25 @@ class Lab:
                 sidecars=fixture.sidecars,
                 part_file=fixture.path,
             )
-            return True
+            return metadata
 
-        wait_for(f"{stage} {label} inventory", matches)
+        metadata = wait_for(f"{stage} {label} inventory", matches)
         sidecars = [suffix for suffix, _ in fixture.sidecars]
         evidence = "English SRT=1" if sidecars == ["en"] else f"SRT={sidecars}"
         passed(
             f"{stage} {label} video=[0] audio={list(fixture.audio)} "
             f"embedded={list(embedded)} {evidence}"
         )
+        return metadata
+
+    def catalogue_snapshot(self, stage, item, *, filtered, part_id=None):
+        metadata = self.snapshot(stage, FIXTURES[0], item, filtered=filtered)
+        video = ET.fromstring(metadata).find("Video")
+        require(video.get("ratingKey") == str(item), f"{stage} changed item")
+        current = video.find("./Media/Part").get("id", "")
+        require(re.fullmatch(r"[1-9][0-9]*", current), f"{stage} missing part ID")
+        require(part_id is None or current == part_id, f"{stage} changed part")
+        return current
 
     def sqlite(self, query):
         sqlite = f"{PLEX}/Plex SQLite"
@@ -733,6 +760,91 @@ def verify_failed_start(
     passed(f"{stage} refused before starting Plex")
 
 
+def complete_deep_analysis(lab, cases):
+    for fixture, item in cases:
+        require(
+            lab.deep_analysis(item) == "|0",
+            f"{fixture.stem} lacks the expected pre-Butler analysis state",
+        )
+    try:
+        lab.http("/butler/DeepMediaAnalysis", "POST")
+    except PendingRequest:
+        # The database checks below establish whether the task actually ran.
+        pass
+    for fixture, item in cases:
+
+        def deep_analysis_complete(item=item):
+            return re.fullmatch(r"[1-9][0-9]*\|[1-9][0-9]*", lab.deep_analysis(item))
+
+        wait_for(
+            f"Plex recording Butler deep analysis for {fixture.stem}",
+            deep_analysis_complete,
+        )
+
+
+@contextmanager
+def disposable_catalogue(docker):
+    volume = docker.run("volume", "create").stdout.strip()
+    require(re.fullmatch(HEX, volume), "invalid anonymous catalogue volume ID")
+    try:
+        yield volume
+    finally:
+        docker.run("volume", "rm", volume)
+
+
+def exercise_migration(docker, scratch, media, pin, qemu, bundle, bundle_pin):
+    fixture = FIXTURES[0]
+    library = scratch / "migration"
+    library.mkdir()
+    library.chmod(0o755)
+    original = media / Path(fixture.path).name
+    for source in (original, original.with_suffix(".en.srt")):
+        shutil.copy(source, library)
+
+    @contextmanager
+    def server(catalogue, *, filtered):
+        with isolated_lab(docker, scratch, pin, qemu) as lab:
+            patch = (bundle, bundle_pin) if filtered else (None, None)
+            lab.start(library, *patch, catalogue=catalogue)
+            yield lab
+            lab.stop()
+
+    with disposable_catalogue(docker) as catalogue:
+        with server(catalogue, filtered=False) as lab:
+            section = lab.import_media()
+            item = wait_for("stock import", partial(lab.find_item, section, fixture))
+            part = lab.catalogue_snapshot(
+                "migration stock import", item, filtered=False
+            )
+
+        with server(catalogue, filtered=True) as lab:
+            lab.catalogue_snapshot(
+                "before filtered Analyze", item, filtered=False, part_id=part
+            )
+            lab.explicit_analysis(item)
+            lab.catalogue_snapshot(
+                "after filtered Analyze", item, filtered=True, part_id=part
+            )
+
+        with server(catalogue, filtered=True) as lab:
+            lab.catalogue_snapshot(
+                "after filtered restart", item, filtered=True, part_id=part
+            )
+            complete_deep_analysis(lab, [(fixture, item)])
+            lab.catalogue_snapshot("after Butler", item, filtered=True, part_id=part)
+
+        with server(catalogue, filtered=False) as lab:
+            lab.catalogue_snapshot(
+                "before stock Analyze", item, filtered=True, part_id=part
+            )
+            lab.explicit_analysis(item)
+            lab.catalogue_snapshot(
+                "after stock Analyze", item, filtered=False, part_id=part
+            )
+
+    passed("migration and rollback preserved the same Plex item and part")
+
+
 def main_run(docker, scratch, media, pin, qemu, bundle, bundle_pin):
     with isolated_lab(docker, scratch, pin, qemu) as lab:
         lab.start(media, None, None)
@@ -758,27 +870,9 @@ def main_run(docker, scratch, media, pin, qemu, bundle, bundle_pin):
             lab.explicit_analysis(item)
             lab.snapshot("after explicit Analyze", fixture, item, filtered=True)
 
-        for fixture, item in zip(FIXTURES, items):
-            require(
-                lab.deep_analysis(item) == "|0",
-                f"fresh {fixture.stem} lacks the expected pre-Butler analysis state",
-            )
-        try:
-            lab.http("/butler/DeepMediaAnalysis", "POST")
-        except PendingRequest:
-            # The database checks below establish whether the task actually ran.
-            pass
-        for fixture, item in zip(FIXTURES, items):
-
-            def deep_analysis_complete(item=item):
-                return re.fullmatch(
-                    r"[1-9][0-9]*\|[1-9][0-9]*", lab.deep_analysis(item)
-                )
-
-            wait_for(
-                f"Plex recording Butler deep analysis for {fixture.stem}",
-                deep_analysis_complete,
-            )
+        cases = list(zip(FIXTURES, items))
+        complete_deep_analysis(lab, cases)
+        for fixture, item in cases:
             lab.snapshot(
                 "after completed Butler deep analysis", fixture, item, filtered=True
             )
@@ -897,6 +991,7 @@ def exercise(args):
             iteration = scratch / str(number)
             iteration.mkdir()
             main_run(docker, iteration, media, pin, qemu, bundle, manifest)
+            exercise_migration(docker, iteration, media, pin, qemu, bundle, manifest)
     passed(f"isolated Plex validation covered {len(pins)} pinned images")
 
 
