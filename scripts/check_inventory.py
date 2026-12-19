@@ -5,9 +5,11 @@ import argparse
 import re
 import sys
 import xml.etree.ElementTree as ET
+from collections import Counter
 from pathlib import PurePosixPath
 
 MAX_XML_BYTES = 1 << 20
+DEFAULT_SIDECARS = (("en", "eng"),)
 
 
 class InventoryError(ValueError):
@@ -19,7 +21,16 @@ def require(condition, message):
         raise InventoryError(message)
 
 
-def check_inventory(xml, *, video=(0,), audio=(1, 3), embedded=(), part_file=None):
+def check_inventory(
+    xml,
+    *,
+    video=(0,),
+    audio=(1, 3),
+    embedded=(),
+    part_file=None,
+    sidecars=DEFAULT_SIDECARS,
+):
+    """Match stream indexes and SRT (filename suffix, languageCode) pairs."""
     require(len(xml) <= MAX_XML_BYTES, "metadata XML exceeds 1 MiB")
     try:
         root = ET.fromstring(xml)
@@ -35,15 +46,18 @@ def check_inventory(xml, *, video=(0,), audio=(1, 3), embedded=(), part_file=Non
     raw_path = part.get("file", "")
     path = PurePosixPath(raw_path)
     require(
-        path.is_absolute() and path.suffix in (".mkv", ".mp4"),
+        path.is_absolute() and path.suffix.lower() in (".mkv", ".mp4", ".webm"),
         "invalid canary media path",
     )
     require(
         part_file is None or raw_path == part_file,
         "metadata is for a different media part",
     )
-    expected_sidecar = str(path.with_suffix(".en.srt"))
-    external = 0
+    expected_sidecars = Counter(
+        (str(path.with_suffix(f".{suffix}.srt")), language)
+        for suffix, language in sidecars
+    )
+    external = Counter()
     indices = {"1": [], "2": [], "3": []}
     for stream in part.findall("Stream"):
         stream_type = stream.get("streamType")
@@ -51,10 +65,8 @@ def check_inventory(xml, *, video=(0,), audio=(1, 3), embedded=(), part_file=Non
         sidecar = stream.get("file")
         if sidecar is not None:
             require(stream_type == "3", "unexpected external video or audio stream")
-            require(sidecar == expected_sidecar, "unexpected sidecar filename")
-            require(stream.get("languageCode") == "eng", "expected an English sidecar")
             require(stream.get("codec") == "srt", "expected an SRT sidecar")
-            external += 1
+            external[sidecar, stream.get("languageCode")] += 1
             continue
         index = stream.get("index", "")
         require(re.fullmatch(r"[0-9]{1,6}", index), "missing or invalid stream index")
@@ -70,7 +82,12 @@ def check_inventory(xml, *, video=(0,), audio=(1, 3), embedded=(), part_file=Non
             observed == sorted(expected),
             f"{kind} indexes expected={sorted(expected)} observed={observed}",
         )
-    require(external == 1, f"expected one English SRT sidecar, observed {external}")
+    label = "English SRT" if sidecars == DEFAULT_SIDECARS else "SRT"
+    require(
+        external == expected_sidecars,
+        f"{label} sidecar mismatch: expected {len(sidecars)} matching filenames "
+        f"and languages, observed {external.total()} sidecars",
+    )
 
 
 def main():

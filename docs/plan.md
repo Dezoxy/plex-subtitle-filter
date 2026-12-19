@@ -34,6 +34,26 @@ this project.
 | C filter, runtime, packaging or image pins | `scripts/regression.sh full` | Fast checks, build, C fixtures, launcher and both inventory suites on the pinned build |
 | Playback or deployment | Disposable target environment | Client, playback mode and recovery results recorded separately |
 
+## Default library acceptance test
+
+Verify each generated file with ffprobe before importing it. Compare the
+stock inventory with the filtered import and repeat the filtered checks
+after explicit Analyze and completed Butler deep analysis.
+
+| Fixture | Audio indices | Stock embedded indices | External SRT |
+| --- | --- | --- | --- |
+| Matroska | 1, 3 | 2 | English |
+| MP4 | 1 | 2 | English |
+| Multilingual MKV | 1, 22 | 2 through 21 | English and Hungarian |
+| Embedded only | 1, 3 | 2 | None |
+| External only | 1, 2 | None | English |
+
+Expect video at index 0 throughout. The multilingual file includes SRT,
+ASS and bitmap PGS subtitles, with forced and hearing-impaired text tracks.
+Filtering must leave no embedded subtitles and preserve every audio index
+and exact external filename, codec and language. The external-only case
+checks that a file without embedded subtitles retains its inventory.
+
 ## Mapped library acceptance test
 
 The [mapped runner](../tests/integration/layout.py) exercises these
