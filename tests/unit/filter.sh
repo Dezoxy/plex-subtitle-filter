@@ -21,7 +21,7 @@ unset PSF_ROOT_PAIRS PSF_DEBUG
 
 mkdir -p "$plex" /media
 gcc -Wall -Wextra -Werror -fPIC -shared -o "$scratch/libtest_passthrough.so" /work/tests/unit/passthrough.c
-gcc -Wall -Wextra -Werror -o "$scanner" /work/tests/unit/filter.c \
+gcc -Wall -Wextra -Werror -rdynamic -o "$scanner" /work/tests/unit/filter.c \
     -L"$scratch" -ltest_passthrough -Wl,-rpath,"$scratch"
 cp "$scanner" "$other"
 cp "$scanner" "$scratch/Plex Media Scanner.original"
@@ -36,7 +36,7 @@ mkdir /media/directory.mkv
 run() {
     executable=$1
     shift
-    if ! LD_PRELOAD="$filter" "$executable" "$@" 2>"$scratch/stderr"; then
+    if ! LD_PRELOAD="$filter" "$executable" "$@" >"$scratch/counts" 2>"$scratch/stderr"; then
         cat "$scratch/stderr" >&2
         exit 1
     fi
@@ -55,7 +55,25 @@ run() {
     fi
 }
 
-run "$scanner" "$matroska" /media/test.mkv 0 1 1
+# Report all measurements before enforcing the regression limits.
+measure() {
+    label=$1
+    limit=$2
+    shift 2
+    run "$scanner" "$@"
+    counts=$(cat "$scratch/counts")
+    printf '%s: %s\n' "$label" "$counts"
+    if [ "$counts" != "$limit" ]; then
+        failed=1
+    fi
+}
+
+failed=0
+measure unsupported 'realpath=0 stat=0' srt /media/test.mkv 0 0 1
+measure no-subtitles 'realpath=0 stat=0' "$matroska" /media/test.mkv 0 0 1 no-subtitles
+measure eligible 'realpath=1 stat=1' "$matroska" /media/test.mkv 0 1 1
+[ "$failed" = 0 ] || exit 1
+
 run "$scanner" "$matroska" /media/test.WEBM 0 1 1
 run "$scanner" "$mp4" /media/test.mp4 7 1 1
 run "$scanner" "$matroska" /media/test.mkv 0 0 unset
@@ -64,8 +82,9 @@ run "$other" "$matroska" /media/test.mkv 0 0 1
 run "$scratch/Plex Media Scanner.original" "$matroska" /media/test.mkv 0 0 1
 run "$scanner" "$matroska" /media/test.mkv -5 0 1
 run "$scanner" srt /media/test.srt 0 0 1
-run "$scanner" srt /media/test.mkv 0 0 1
 run "$scanner" "$mp4" /media/test.mov 0 0 1
+run "$scanner" "$mp4" /media/test.WEBM 0 0 1
+run "$scanner" "$matroska" /media/test.mp4 0 0 1
 run "$scanner" "$matroska" /media/test.srt 0 0 1
 run "$scanner" "$matroska" /media/mislabeled.mkv 0 0 1
 run "$scanner" "$matroska" /media/directory.mkv 0 0 1
@@ -110,8 +129,9 @@ done
 
 PSF_ROOT_PAIRS=malformed run "$scanner" "$matroska" /media/test.mkv 0 0 1 repeat
 PSF_ROOT_PAIRS=malformed run "$scanner" "$matroska" /media/nonexistent.mkv 0 0 1
+PSF_ROOT_PAIRS=malformed run "$scanner" srt /media/test.mkv 0 0 1
+PSF_ROOT_PAIRS=malformed run "$scanner" "$matroska" /media/test.mkv 0 0 1 no-subtitles
 diagnostic=
-run "$scanner" "$matroska" /media/test.mkv 0 0 1 no-subtitles
 PSF_DEBUG=true run "$scanner" srt /media/test.mkv 0 0 1
 export PSF_DEBUG=1
 PSF_ROOT_PAIRS=malformed run "$other" "$matroska" /media/test.mkv 0 0 1

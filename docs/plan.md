@@ -34,6 +34,14 @@ this project.
 | C filter, runtime, packaging or image pins | `scripts/regression.sh full` | Fast checks, build, C fixtures, launcher and both inventory suites on the pinned build |
 | Playback or deployment | Disposable target environment | Client, playback mode and recovery results recorded separately |
 
+## Filter filesystem checks
+
+The synthetic scanner counts direct calls to `realpath` and `stat` during
+stream discovery. Expect zero of each for an unsupported demuxer and for
+an MKV with no subtitles. An eligible MKV with two subtitle streams must
+call each function once. These checks cover the filter's own lookups.
+They do not measure FFmpeg I/O or predict total scan time.
+
 ## Default library acceptance test
 
 Verify each generated file with ffprobe before importing it. Compare the

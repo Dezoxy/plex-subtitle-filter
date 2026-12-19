@@ -1,6 +1,10 @@
+#define _GNU_SOURCE
 #include <assert.h>
+#include <dlfcn.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include <libavformat/avformat.h>
 
@@ -8,10 +12,33 @@ static enum AVMediaType input_type = AVMEDIA_TYPE_SUBTITLE;
 static int discovery_result;
 static unsigned int discovery_calls;
 
+// Count direct calls from the preloaded filter, forwarding to libc.
+static unsigned int realpath_calls;
+static unsigned int stat_calls;
+
+char *realpath(const char *path, char *resolved)
+{
+    char *(*resolve)(const char *, char *) = dlsym(RTLD_NEXT, "realpath");
+    assert(resolve);
+    realpath_calls++;
+    return resolve(path, resolved);
+}
+
+int stat(const char *path, struct stat *status)
+{
+    int (*inspect)(const char *, struct stat *) = dlsym(RTLD_NEXT, "stat");
+    assert(inspect);
+    stat_calls++;
+    return inspect(path, status);
+}
+
 static int original_discovery(AVFormatContext *context, AVDictionary **options)
 {
     (void)options;
     assert(context->streams[1]->codecpar->codec_type == input_type);
+    if (discovery_calls == 0) {
+        assert(realpath_calls == 0 && stat_calls == 0);
+    }
     discovery_calls++;
     return discovery_result;
 }
@@ -59,13 +86,18 @@ int main(int argc, char **argv)
     };
 
     test_discovery = original_discovery;
+    realpath_calls = stat_calls = 0;
 
     assert(avformat_find_stream_info(&context, NULL) == discovery_result);
     assert(discovery_calls == 1);
+    if (discovery_result < 0 || strcmp(opt_in, "1") != 0) {
+        assert(realpath_calls == 0 && stat_calls == 0);
+    }
     if (repeat) {
         assert(avformat_find_stream_info(&context, NULL) == discovery_result);
         assert(discovery_calls == 2);
     }
+    printf("realpath=%u stat=%u\n", realpath_calls, stat_calls);
     assert(context.nb_streams == 5 && context.streams == stream_list);
     for (unsigned int i = 0; i < context.nb_streams; i++) {
         assert(stream_list[i] == &streams[i] && streams[i].index == (int)i);
