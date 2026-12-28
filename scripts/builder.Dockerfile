@@ -1,5 +1,5 @@
 # Plex supplies libavformat 60, so compile against the FFmpeg 6 headers.
-FROM ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18 AS ffmpeg-headers
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS ffmpeg-headers
 
 RUN --mount=type=cache,id=psf-ubuntu-24.04-lists,target=/var/lib/apt/lists,sharing=locked \
     apt-get update -o Acquire::Retries=3 \
